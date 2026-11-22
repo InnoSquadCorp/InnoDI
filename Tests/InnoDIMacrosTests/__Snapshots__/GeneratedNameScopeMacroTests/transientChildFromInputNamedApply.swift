@@ -9,8 +9,13 @@ struct Parent {
     // MARK: - Initialization
     init(apply: Int, child: Child? = nil, childOverrides: ((inout Child._InnoDIMountOverrides) -> Void)? = nil, _innoDITrace: DITraceContext = .disabled) {
         final class _InnoDIDeferredCell<T> {
+            private let member: String
             private var value: T?
             private var resolver: (() -> T)?
+
+            init(member: String) {
+                self.member = member
+            }
 
             func storeValue(_ value: T) {
                 self.value = value
@@ -25,7 +30,7 @@ struct Parent {
                     if let resolver {
                         return resolver()
                     }
-                    return InnoDI._innoDITrap("InnoDI codegen invariant violated: deferred dependency resolved before initialization completed.")
+                    return InnoDI._innoDITrap("InnoDI: '\(member)' was resolved through a Lazy or Provider handle while its container was still initializing, before '\(member)' was available. Store the handle and call it only after the container's initializer returns, not in a factory or in code that a factory runs, such as the initializer of the value it constructs.")
                 }
                 return value
             }
@@ -33,7 +38,7 @@ struct Parent {
         self._storage_apply = apply
         self._override_sub_child = child
         self._override_sub_apply_child = childOverrides
-        let _innoDISubBuildCell_child = _InnoDIDeferredCell<Child>()
+        let _innoDISubBuildCell_child = _InnoDIDeferredCell<Child>(member: "child")
         self._innoDISubBuild_child = {
             _innoDISubBuildCell_child.resolve()
         }

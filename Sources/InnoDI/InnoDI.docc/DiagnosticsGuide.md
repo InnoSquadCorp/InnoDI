@@ -268,7 +268,12 @@ Most frequently-hit codes:
 - `provide.provider-unsupported-target` — `Provider<T>` points at an async
   transient member; provider handles are synchronous.
 - `provide.provider-eager-call` — `Provider<T>` invoked at construction
-  time, which defeats its purpose.
+  time, which defeats its purpose. Both eager-call checks read only the
+  factory body. A handle that the factory passes to code that calls it during
+  construction, such as the initializer of the value the factory builds,
+  compiles and traps at runtime with
+  `InnoDI: '<member>' was resolved through a Lazy or Provider handle while its container was still initializing`.
+  Store the handle and call it only after the container's initializer returns.
 - `provide.lazy-aliased` / `provide.provider-aliased` — a `typealias` for
   `Lazy<T>` / `Provider<T>` was used; rewrite as the direct spelling. The
   macro sees only the source it is expanded with, and a real compiler passes
@@ -317,6 +322,15 @@ Most frequently-hit codes:
   plugin and graph CLI full-source preflight emit this diagnostic for that
   shape. Without full-source preflight, Swift or stacked companion macros can
   emit additional diagnostics for an accessor-local component.
+- `container.multiple-container-macros` — one declaration carries more than
+  one container macro: `@DIContainer` together with `@DIContainerRole`, or the
+  same macro written twice. A container uses exactly one. Keep `@DIContainer`
+  for an ordinary container, or `@DIContainerRole(role: ...)` for a component,
+  a root, or main-actor isolation, and move every argument onto that
+  attribute. The second container attribute reports the error and no
+  attribute generates code, so no redeclaration errors follow. A fix-it
+  removes an attribute only when that cannot change meaning: an exact repeat,
+  or an argument-free `@DIContainer` next to another container attribute.
 - `container.unknown-dependency` — a referenced name doesn't map to any
   container member.
 - `container.dependency-cycle` — ownership cycle detected, including deferred
@@ -367,7 +381,13 @@ Most frequently-hit codes:
   with another global actor on the container or a dependency member. Remove
   the custom actor or disable `mainActor` generation. Without `mainActor:`, a
   container type annotated with a custom global actor keeps that actor's
-  isolation; see <doc:DIContainer>.
+  isolation; see <doc:DIContainer>. InnoDI recognizes a custom global actor
+  only by an attribute name that ends in `Actor`. With another name, such as
+  `@Session`, no InnoDI diagnostic fires and Swift reports
+  `global actor 'Session'-isolated initializer 'init(...)' cannot be called from outside of the actor`
+  in the generated async `withOverrides` overloads. Spell the actor through a
+  typealias ending in `Actor`, such as `typealias SessionActor = Session`, or
+  rename it.
 - `container.mainactor-nonisolated-member` — a `@Provide` or `@SubContainer`
   member opts out with `nonisolated`, which contradicts the container's
   `mainActor: true` contract.
@@ -481,6 +501,16 @@ Most frequently-hit codes:
   same code; make that child input `@Input(.assisted)` and pass the awaited
   value to the factory instead.
 
+An actor-isolated child mounted by a nonisolated parent has no InnoDI code,
+because `@SubContainer` cannot see the child's declaration. Swift reports
+`call to main actor-isolated initializer 'init(...)' in a synchronous nonisolated context`,
+or `call to global actor '<Name>'-isolated initializer 'init(...)' in a synchronous nonisolated context`,
+in the parent's generated code. A `.transient` main-actor child can instead
+report
+`converting non-Sendable function value to '@MainActor @Sendable (inout Child.Overrides) -> Void' may introduce data races`.
+Isolate the parent to the child's actor, or take the child as an `@Input`
+constructed on that actor; see <doc:DIContainer>.
+
 ## Graph-level diagnostics (build plugin)
 
 - `graph.dependency-cycle` — global DAG (across the component-role graph)
@@ -591,7 +621,8 @@ Most frequently-hit codes:
   annotated with a custom global actor. Its generated mounting conformance is
   nonisolated, so no initializer isolated to that actor can witness it. Remove
   the actor, use `mainActor: true` for main-actor isolation, or use a local or
-  root role.
+  root role. Like `container.mainactor-conflict`, this check recognizes the
+  actor only by a name that ends in `Actor`.
 - `hierarchy-root.requires-container` — legacy `@DIHierarchyRoot` must migrate
   to a supported root `@DIContainerRole` type.
 

@@ -39,6 +39,11 @@ containers.
 )
 ```
 
+Attach exactly one of these macros to a container: `@DIContainer` for an
+ordinary container, or `@DIContainerRole` for a role or main-actor isolation.
+Stacking the two, or writing either one twice, reports
+`container.multiple-container-macros` and generates nothing.
+
 ## Generated Surface
 
 `@DIContainer` synthesizes:
@@ -62,10 +67,23 @@ A container type annotated with another global actor, such as
 `nonisolated(nonsending)`, so their `nonisolated(nonsending)` operation
 closures run on that actor; a caller outside it reaches the container's members
 with `await`. A nested `@AssistedFactory` receives the same actor unless it
-names one itself. The attribute is recognized by its `…Actor` spelling, as for
-`container.mainactor-conflict`; a global actor with another name still fails in
-generated code. A component-role container cannot use a custom global actor
+names one itself. A component-role container cannot use a custom global actor
 (`component.custom-global-actor-unsupported`).
+
+InnoDI recognizes a custom global actor only by its spelling: an attribute name
+that ends in `Actor`, as for `container.mainactor-conflict`. Syntax cannot tell
+a global-actor attribute from any other attribute, so a global actor named
+otherwise, such as `@Session`, is treated as a plain container. Swift then
+rejects the generated async `withOverrides` overloads with
+`global actor 'Session'-isolated initializer 'init(...)' cannot be called from outside of the actor`,
+a nested `@AssistedFactory` with
+`call to global actor 'Session'-isolated initializer 'init(...)' in a synchronous nonisolated context`,
+and a component role with
+`conformance of '...' to protocol '_InnoDIComponentMountable' crosses into global actor 'Session'-isolated code`
+instead of `component.custom-global-actor-unsupported`. Spell such an actor
+through a typealias whose name ends in `Actor`, for example
+`typealias SessionActor = Session` with `@SessionActor @DIContainer`, or rename
+the actor.
 
 Every supported container, including one with no managed members, synthesizes
 the complete overrides scaffolding. A user-declared nested `Overrides` type is
@@ -107,6 +125,48 @@ nonisolated async helpers call an isolated initializer. The compiler rejects
 that shape; provider-level `nonisolated(nonsending)` does not repair this
 container-construction boundary. An explicit actor declaration is the supported
 workaround, not automatic detection of the build setting.
+
+## Mounting an Actor-Isolated Child
+
+A parent constructs each `@SubContainer` child synchronously: a `.shared` child
+in the parent's initializer, a `.transient` child in a synchronous builder.
+When the child is isolated to an actor, through
+`@DIContainerRole(role: ContainerRole.local, mainActor: true)`,
+`@MainActor @DIContainer`, or a custom global actor such as
+`@SessionActor @DIContainer`, and the parent is not, Swift rejects the parent's
+generated code:
+
+- `call to main actor-isolated initializer 'init(...)' in a synchronous nonisolated context`
+  for a main-actor child;
+- `call to global actor 'SessionActor'-isolated initializer 'init(...)' in a synchronous nonisolated context`
+  for a child isolated to a custom global actor;
+- `converting non-Sendable function value to '@MainActor @Sendable (inout Child.Overrides) -> Void' may introduce data races`
+  for a `.transient` main-actor child.
+
+`@SubContainer` cannot see the child's declaration, so InnoDI reports no
+diagnostic of its own. Isolate the parent to the child's actor, with the same
+spelling the child uses:
+
+<!-- innodi:compile-library -->
+```swift
+import InnoDI
+
+@DIContainerRole(role: ContainerRole.local, mainActor: true)
+struct SettingsContainer {
+    @Input var userID: String
+}
+
+@DIContainerRole(role: ContainerRole.local, mainActor: true)
+struct AccountContainer {
+    @Input var userID: String
+
+    @SubContainer(scope: .shared, with: [\Self.userID])
+    var settings: SettingsContainer
+}
+```
+
+To keep the parent nonisolated, take the child as an `@Input` instead, and
+construct it in a caller that runs on the child's actor.
 
 ## Parameters
 

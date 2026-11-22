@@ -196,8 +196,11 @@ private func ownedSendableCellNames(_ model: DIContainerExpansionModel) -> Set<S
     guard !model.ownedMainActor else { return [] }
     var names = Set(model.asyncSharedMembers.flatMap(\.explicitDependencies))
     var pending = Array(names)
-    let lazy = Dictionary(uniqueKeysWithValues: model.syncSharedMembers
-        .filter { $0.initialization == .onDemand }.map { ($0.name, $0) })
+    let lazy = Dictionary(
+        model.syncSharedMembers
+            .filter { $0.initialization == .onDemand }.map { ($0.name, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     while let name = pending.popLast() {
         guard let member = lazy[name] else { continue }
         for dependency in member.explicitDependencies where names.insert(dependency).inserted {

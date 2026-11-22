@@ -41,6 +41,17 @@ Current development train: `7.1.0` (unreleased)
   wired from a parent input named `apply` receives that input. A component's
   `<Name>Dependencies` protocol spells input types nested in the container
   through the container name.
+- Report `@DIContainer` together with `@DIContainerRole`, or either written
+  twice, on one declaration with one `container.multiple-container-macros`
+  error instead of redeclaration errors from both expansions. Container code
+  generation no longer traps on a repeated member name; the parser rejects
+  every such name first. A `Lazy` or `Provider` handle that a factory passes to
+  code that calls it while the container is still initializing now traps with
+  a message that names the member and the fix, not an InnoDI codegen
+  invariant. The `DIContainer` article and the `DiagnosticsGuide` give the
+  compiler errors, and the workarounds, for an actor-isolated child mounted by
+  a nonisolated parent and for a global actor whose name does not end in
+  `Actor`.
 - Make every `@GenerateMock` shape that expanded to a broken or misbehaving
   mock either compile or fail with `mock.unsupported-member`. Now generated:
   `where Self: Sendable` protocols (lock-backed, like `: Sendable`); two or
@@ -167,6 +178,19 @@ under a custom global actor, whose initializer cannot witness the nonisolated
 mounting protocol. Both shapes already failed in generated code, so no code
 that compiled is newly rejected.
 
+`container.multiple-container-macros` is a new error for a declaration that
+carries `@DIContainer` and `@DIContainerRole`, or either one twice. Such a
+declaration never compiled, because each expansion generated the same
+initializer, `Overrides` builder and storage. Now no container attribute
+generates code and only the second one reports. Its fix-it removes an exact
+repeat or an argument-free `@DIContainer`; two attributes that both configure
+the container get none. The generated deferred-dependency cell now receives its
+member name, as in `_InnoDIDeferredCell<Engine>(member: "engine")`, and its
+runtime trap reads `InnoDI: 'engine' was resolved through a Lazy or Provider
+handle while its container was still initializing, …` instead of `InnoDI
+codegen invariant violated: deferred dependency resolved before initialization
+completed.` It fires in exactly the cases it fired before.
+
 `@GenerateMock` changes generated code in two ways that keep its symbol shape.
 Untyped errors are spelled `_InnoDIMockError`, a new reserved public alias of
 `Error` in `InnoDI`, instead of `Error`, which a nested or file-scope type named
@@ -270,7 +294,12 @@ selector reported as missing. A type rename or a dropped root role that only
 worked around one of the build failures above can be reverted. A container that
 `container.missing-effect-overrides-name-conflict` reports needs that member
 renamed. For `component.custom-global-actor-unsupported`, remove the actor, use
-`mainActor: true`, or give the container a local or root role.
+`mainActor: true`, or give the container a local or root role. Where
+`container.multiple-container-macros` reports two container macros, keep one
+and move the other's arguments onto it. A log filter or test that matched the
+old deferred-handle trap text needs the new text. A custom global actor whose
+name does not end in `Actor` can be spelled through a typealias that does,
+such as `typealias SessionActor = Session`.
 
 A script that passed `--root ""` to mean the current directory must pass `.`.
 Review new `InnoDI-DeferredAliasScan` findings and spell `Lazy<T>` or
@@ -347,6 +376,15 @@ swift package show-dependencies
   `container.missing-effect-overrides-name-conflict`가 나오면 그 member 이름을
   바꾸세요. `component.custom-global-actor-unsupported`가 나오면 actor를
   제거하거나 `mainActor: true`를 쓰거나 local 또는 root role을 사용하세요.
+- 한 선언에 `@DIContainer`와 `@DIContainerRole`을 함께 쓰거나 같은 매크로를 두 번
+  쓰면 재선언 오류가 이어지는 대신 새 오류 `container.multiple-container-macros`
+  하나가 나옵니다. 원래 컴파일되지 않던 형태입니다. 컨테이너 매크로를 하나만
+  남기고 다른 attribute의 인자를 그쪽으로 옮기세요. factory가 handle을 넘긴 코드가
+  컨테이너 초기화 중에 `Lazy`나 `Provider` handle을 호출할 때의 런타임 trap
+  메시지가 member 이름과 해결 방법을 알려 주도록 바뀌었으니, 이전 문구에 맞춘 로그
+  필터나 테스트는 새 문구로 바꾸세요. 이름이 `Actor`로 끝나지 않는 custom global
+  actor는 `typealias SessionActor = Session`처럼 `Actor`로 끝나는 typealias로
+  표기하세요.
 - dependency-graph 도구가 고쳐졌습니다. `--root`는 root 안의 symbolic link로
   같은 파일에 도달해도 더 이상 중단되지 않고 그 파일을 한 번만 분석하며,
   `DerivedData`와 `SourcePackages` 디렉터리를 건너뜁니다. root 밖을 가리키는

@@ -267,7 +267,12 @@ struct App {
 - `provide.provider-unsupported-target` — `Provider<T>`가 async transient
   멤버를 가리킵니다. provider handle은 동기 방식입니다.
 - `provide.provider-eager-call` — `Provider<T>`가 construction 시점에
-  호출되어 그 의도가 무력화됐습니다.
+  호출되어 그 의도가 무력화됐습니다. 두 eager-call 검사는 factory body만
+  읽습니다. factory가 만드는 값의 initializer처럼, factory가 handle을 넘긴
+  코드가 construction 중에 그 handle을 호출하면 컴파일은 되지만 런타임에
+  `InnoDI: '<member>' was resolved through a Lazy or Provider handle while its container was still initializing`
+  메시지로 trap합니다. handle을 저장해 두고 컨테이너 initializer가 반환된 뒤에만
+  호출하세요.
 - `provide.lazy-aliased` / `provide.provider-aliased` — `Lazy<T>` /
   `Provider<T>`에 대한 `typealias`를 썼습니다. 직접 표기로 다시
   쓰세요. 매크로는 자신이 확장되는 소스만 보고, 실제 compiler는 붙은 선언만
@@ -316,6 +321,15 @@ struct App {
   plugin과 graph CLI의 full-source preflight가 같은 진단으로 차단합니다.
   full-source preflight가 없으면 accessor-local component에서 Swift 또는
   함께 적용한 companion macro의 추가 진단이 발생할 수 있습니다.
+- `container.multiple-container-macros` — 한 선언에 컨테이너 매크로가 둘
+  이상 붙었습니다. `@DIContainer`와 `@DIContainerRole`을 함께 썼거나 같은
+  매크로를 두 번 썼습니다. 컨테이너에는 정확히 하나만 씁니다. 일반 컨테이너는
+  `@DIContainer`, component·root·main actor 격리는
+  `@DIContainerRole(role: ...)` 하나만 남기고 모든 인자를 그 attribute로
+  옮기세요. 두 번째 컨테이너 attribute가 오류를 보고하고 어느 attribute도
+  코드를 생성하지 않으므로 재선언 오류가 이어지지 않습니다. fix-it은 의미가
+  바뀔 수 없을 때만 attribute를 제거합니다. 똑같이 반복된 attribute이거나,
+  다른 컨테이너 attribute 옆의 인자 없는 `@DIContainer`인 경우입니다.
 - `container.unknown-dependency` — 참조된 이름이 어떤 컨테이너
   멤버에도 매핑되지 않습니다.
 - `container.dependency-cycle` — `Lazy<T>` / `Provider<T>` 간선을 포함한
@@ -362,7 +376,12 @@ struct App {
   또는 dependency member의 다른 global actor와 충돌합니다. custom actor를
   제거하거나 `mainActor` 생성을 비활성화하세요. `mainActor:` 없이 custom global
   actor를 붙인 컨테이너 타입은 그 actor의 격리를 유지합니다. <doc:DIContainer>를
-  참고하세요.
+  참고하세요. InnoDI는 attribute 이름이 `Actor`로 끝나는 경우에만 custom global
+  actor로 인식합니다. `@Session`처럼 다른 이름이면 InnoDI 진단 없이 Swift가 생성된
+  async `withOverrides` overload에서
+  `global actor 'Session'-isolated initializer 'init(...)' cannot be called from outside of the actor`를
+  보고합니다. `typealias SessionActor = Session`처럼 `Actor`로 끝나는 typealias로
+  표기하거나 actor 이름을 바꾸세요.
 - `container.mainactor-nonisolated-member` — `@Provide` 또는 `@SubContainer`
   member가 `nonisolated`로 격리를 해제해 container의 `mainActor: true`
   계약과 충돌합니다.
@@ -475,6 +494,17 @@ struct App {
   이때는 그 child input을 `@Input(.assisted)`로 바꾸고 await한 값을 factory에
   전달하세요.
 
+격리되지 않은 부모가 actor에 격리된 child를 mount하는 경우에는 InnoDI code가
+없습니다. `@SubContainer`가 child 선언을 볼 수 없기 때문입니다. Swift가 부모의
+생성 코드에서
+`call to main actor-isolated initializer 'init(...)' in a synchronous nonisolated context`
+또는
+`call to global actor '<Name>'-isolated initializer 'init(...)' in a synchronous nonisolated context`를
+보고합니다. `.transient` main actor child는 대신
+`converting non-Sendable function value to '@MainActor @Sendable (inout Child.Overrides) -> Void' may introduce data races`를
+보고할 수 있습니다. 부모를 child의 actor로 격리하거나, 그 actor에서 만든 child를
+`@Input`으로 받으세요. <doc:DIContainer>를 참고하세요.
+
 ## 그래프 단위 진단 (build plugin)
 
 - `graph.dependency-cycle` — 글로벌 DAG (component-role 그래프 전반)에서
@@ -582,7 +612,8 @@ struct App {
   custom global actor가 붙어 있습니다. 생성되는 mounting conformance는
   nonisolated이므로 그 actor에 격리된 initializer로는 충족할 수 없습니다.
   actor를 제거하거나, main-actor 격리에는 `mainActor: true`를 쓰거나, local
-  또는 root role을 사용하세요.
+  또는 root role을 사용하세요. `container.mainactor-conflict`와 마찬가지로 이름이
+  `Actor`로 끝나는 actor만 인식합니다.
 - `hierarchy-root.requires-container` — legacy `@DIHierarchyRoot`는 지원되는
   root `@DIContainerRole` 타입으로 이주해야 합니다.
 

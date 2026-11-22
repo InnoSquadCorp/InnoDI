@@ -71,7 +71,13 @@ internal func makeDetachedTransientResolverStatements(
     fallbackOverrideNames: Set<String>,
     allowUnresolvedDependencyFallback: Bool
 ) throws -> [CodeBlockItemSyntax] {
-    let byName = Dictionary(uniqueKeysWithValues: members.map { ($0.name, $0) })
+    // Keep the first member on a repeated name: the parser rejects duplicate
+    // managed names before codegen, and a trap here would kill the compiler
+    // plugin instead of reporting that diagnostic.
+    let byName = Dictionary(
+        members.map { ($0.name, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     let names = Set(byName.keys)
     var remaining: [String: Int] = [:]
     var dependents: [String: [String]] = [:]

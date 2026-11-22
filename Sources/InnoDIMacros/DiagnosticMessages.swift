@@ -770,6 +770,19 @@ extension SimpleDiagnostic {
         )
     }
 
+    static func containerMultipleContainerMacros(
+        name: String,
+        attributes: [String]
+    ) -> Self {
+        let declared = attributes.count == 1
+            ? "declares \(attributes[0]) more than once"
+            : "declares more than one container macro (\(attributes.joined(separator: " and ")))"
+        return Self(
+            "'\(name)' \(declared). A container uses exactly one container macro: keep @DIContainer for an ordinary container, or @DIContainerRole(role: ...) for a component, a root, or main-actor isolation, and move every argument onto that attribute.",
+            code: .containerMultipleContainerMacros
+        )
+    }
+
     static func containerUnmanagedStoredProperty(memberName: String) -> Self {
         Self(
             "Stored instance member '\(memberName)' is not managed by @DIContainer. Annotate every stored instance member with @Input, @Provide, or @SubContainer, or make it a computed or type property, so InnoDI can synthesize a complete initializer in 6.0.",
