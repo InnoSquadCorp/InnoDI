@@ -331,6 +331,8 @@ Most frequently-hit codes:
   attribute generates code, so no redeclaration errors follow. A fix-it
   removes an attribute only when that cannot change meaning: an exact repeat,
   or an argument-free `@DIContainer` next to another container attribute.
+  The build-validation plugin and graph CLI full-source preflight report the
+  same error at the same attribute, without a fix-it.
 - `container.unknown-dependency` — a referenced name doesn't map to any
   container member.
 - `container.dependency-cycle` — ownership cycle detected, including deferred

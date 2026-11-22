@@ -301,7 +301,10 @@ package enum BootIDProvider {
 // Version 14 covers the 7.1 lookup corrections: custom-init and hierarchy
 // lookups scoped by declaring target, sibling `@_exported import` visibility,
 // the deferred-alias scan set, and root-path discovery that analyzes each
-// linked file once and skips Xcode `DerivedData` and `SourcePackages`.
+// linked file once, skips Xcode `DerivedData` and `SourcePackages`, and skips
+// a `.swift` link whose destination is missing instead of failing on it. It
+// also covers the declaration preflight's `container.multiple-container-macros`
+// for a declaration that carries two container macros.
 // Version 11 adds the Swift type qualifier required by generated Overrides
 // builders with slots. Unchanged consumers must not reuse pre-helper results.
 // Version 10 covers the 7.0 validator contract: canonical parent key paths,

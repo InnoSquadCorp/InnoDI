@@ -100,6 +100,11 @@ extension DIContainerDeclarationSupport {
                 ),
                 at: Syntax(attribute)
             )
+        case .multipleContainerMacros:
+            // `classifyDIContainerDeclaration` never returns this case; the
+            // macro reports stacked attributes, with fix-its, through
+            // `diagnoseMultipleContainerMacros`.
+            return
         }
     }
 }
@@ -131,20 +136,7 @@ func unsupportedDIContainerRecoveryAccessor() -> AccessorDeclSyntax {
 func containerMacroAttributes(
     in attributes: AttributeListSyntax?
 ) -> [AttributeSyntax] {
-    guard let attributes else { return [] }
-    return attributes.compactMap { element in
-        guard let attribute = element.as(AttributeSyntax.self),
-              InnoDICore.matchesInnoDIAttribute(
-                named: "DIContainer",
-                attributeName: attribute.attributeName
-              ) || InnoDICore.matchesInnoDIAttribute(
-                named: "DIContainerRole",
-                attributeName: attribute.attributeName
-              ) else {
-            return nil
-        }
-        return attribute
-    }
+    InnoDICore.diContainerMacroAttributes(in: attributes)
 }
 
 /// A declaration uses exactly one container macro. When it carries more,

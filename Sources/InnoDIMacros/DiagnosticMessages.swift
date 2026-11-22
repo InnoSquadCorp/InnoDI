@@ -774,11 +774,13 @@ extension SimpleDiagnostic {
         name: String,
         attributes: [String]
     ) -> Self {
-        let declared = attributes.count == 1
-            ? "declares \(attributes[0]) more than once"
-            : "declares more than one container macro (\(attributes.joined(separator: " and ")))"
+        // The full-source preflight reports the same text.
+        let support = DIContainerDeclarationSupport.multipleContainerMacros(
+            name: name,
+            attributes: attributes
+        )
         return Self(
-            "'\(name)' \(declared). A container uses exactly one container macro: keep @DIContainer for an ordinary container, or @DIContainerRole(role: ...) for a component, a root, or main-actor isolation, and move every argument onto that attribute.",
+            support.diagnosticMessage ?? "Unsupported stacked container macros.",
             code: .containerMultipleContainerMacros
         )
     }

@@ -84,6 +84,29 @@ package struct WorkspaceExternalSourceLink: Equatable, Sendable {
     }
 }
 
+/// A Swift source symbolic link under a workspace root whose destination does
+/// not exist. Root-path discovery does not load it and reports it the same way
+/// as an external link, whatever the root's spelling: Foundation resolves a
+/// missing path under `/private` differently from any other path, so the link
+/// is classified before its destination is resolved.
+package struct WorkspaceDanglingSourceLink: Equatable, Sendable {
+    /// Location of the link itself, relative to the workspace root.
+    package let relativePath: String
+    /// The link's destination, made absolute against the link's directory.
+    package let destinationPath: String
+
+    package init(relativePath: String, destinationPath: String) {
+        self.relativePath = relativePath
+        self.destinationPath = destinationPath
+    }
+
+    /// One-line stderr warning shared by the root-path command-line tools.
+    package var warningMessage: String {
+        "warning: skipped '\(relativePath)': the symbolic link's destination "
+            + "'\(destinationPath)' does not exist, so it is not analyzed."
+    }
+}
+
 /// Root-path discovery result.
 package struct WorkspaceSourceDiscovery: Equatable, Sendable {
     /// Sorted, unique root-relative paths of the analyzed sources. A file
@@ -93,6 +116,9 @@ package struct WorkspaceSourceDiscovery: Equatable, Sendable {
     /// Swift source links whose destinations lie outside the root, sorted by
     /// link location.
     package let externalSourceLinks: [WorkspaceExternalSourceLink]
+    /// Swift source links whose destinations do not exist, sorted by link
+    /// location.
+    package let danglingSourceLinks: [WorkspaceDanglingSourceLink]
 }
 
 package struct WorkspaceSourceSnapshot {
@@ -103,6 +129,9 @@ package struct WorkspaceSourceSnapshot {
     /// root and were therefore not loaded. Always empty for manifest-backed
     /// and captured-source snapshots.
     package let externalSourceLinks: [WorkspaceExternalSourceLink]
+    /// Root-path discovery only: Swift source links whose destinations do not
+    /// exist. Always empty for manifest-backed and captured-source snapshots.
+    package let danglingSourceLinks: [WorkspaceDanglingSourceLink]
     package let primaryTargetID: WorkspaceTargetID?
     /// Authoritative target topology for manifest-backed analysis.
     ///
@@ -121,12 +150,14 @@ package struct WorkspaceSourceSnapshot {
         primaryTargetID: WorkspaceTargetID? = nil,
         analysisManifest: WorkspaceAnalysisManifest? = nil,
         analysisTargetIndex: WorkspaceAnalysisTargetIndex? = nil,
-        externalSourceLinks: [WorkspaceExternalSourceLink] = []
+        externalSourceLinks: [WorkspaceExternalSourceLink] = [],
+        danglingSourceLinks: [WorkspaceDanglingSourceLink] = []
     ) {
         self.rootPath = rootPath
         self.rootURL = rootURL
         self.files = files
         self.externalSourceLinks = externalSourceLinks
+        self.danglingSourceLinks = danglingSourceLinks
         self.primaryTargetID = primaryTargetID
         self.analysisManifest = analysisManifest
         self.analysisTargetIndex = analysisTargetIndex
@@ -155,6 +186,18 @@ package struct WorkspaceSourceSnapshot {
         sourceIdentity: String
     ) -> WorkspaceSourceFile? {
         filesBySourceIdentity[sourceIdentity]
+    }
+
+    /// The stderr warnings for every Swift source link root-path discovery
+    /// skipped, external or dangling, ordered by link location. Callers
+    /// print them and leave stdout and the exit code unchanged.
+    package var skippedSourceLinkWarnings: [String] {
+        (
+            externalSourceLinks.map { ($0.relativePath, $0.warningMessage) }
+                + danglingSourceLinks.map { ($0.relativePath, $0.warningMessage) }
+        )
+        .sorted { $0.0 < $1.0 }
+        .map(\.1)
     }
 }
 
@@ -205,16 +248,19 @@ package func loadWorkspaceSourceSnapshot(
     let rootURL = try validatedWorkspaceRootURL(rootPath: rootPath)
     let sourceFiles: [String]
     let externalSourceLinks: [WorkspaceExternalSourceLink]
+    let danglingSourceLinks: [WorkspaceDanglingSourceLink]
     if let capturedSourceBytes {
         guard Set(capturedSourceBytes.keys).isDisjoint(with: reusingParsedSources.keys) else {
             throw WorkspaceSourceSnapshotError.inconsistentCapturedSources
         }
         sourceFiles = (Array(capturedSourceBytes.keys) + Array(reusingParsedSources.keys)).sorted()
         externalSourceLinks = []
+        danglingSourceLinks = []
     } else {
         let discovery = try discoverWorkspaceSources(rootPath: rootPath)
         sourceFiles = discovery.relativePaths
         externalSourceLinks = discovery.externalSourceLinks
+        danglingSourceLinks = discovery.danglingSourceLinks
     }
 
     // Trees the signature collector already parsed (keyed by the same
@@ -286,7 +332,8 @@ package func loadWorkspaceSourceSnapshot(
         rootPath: rootPath,
         rootURL: rootURL,
         files: files,
-        externalSourceLinks: externalSourceLinks
+        externalSourceLinks: externalSourceLinks,
+        danglingSourceLinks: danglingSourceLinks
     )
 }
 
@@ -480,7 +527,9 @@ package func discoverWorkspaceSourceFiles(rootPath: String) throws -> [String] {
 /// Every item is resolved through symbolic links before it is classified, so
 /// a file linked from another directory inside the root is analyzed once, at
 /// its real path. A `.swift` link whose existing destination lies outside the
-/// root is not analyzed and is returned in `externalSourceLinks`.
+/// root is not analyzed and is returned in `externalSourceLinks`; a `.swift`
+/// link whose destination does not exist is not analyzed and is returned in
+/// `danglingSourceLinks`, under every root.
 package func discoverWorkspaceSources(rootPath: String) throws -> WorkspaceSourceDiscovery {
     let fileManager = FileManager.default
     let rootURL = try validatedWorkspaceRootURL(rootPath: rootPath)
@@ -491,7 +540,7 @@ package func discoverWorkspaceSources(rootPath: String) throws -> WorkspaceSourc
 
     guard let enumerator = fileManager.enumerator(
         at: rootURL,
-        includingPropertiesForKeys: nil,
+        includingPropertiesForKeys: [.isSymbolicLinkKey],
         options: [],
         errorHandler: { url, error in
             enumerationError = .enumerationFailed(rootPath: rootPath, rootURL: url, underlying: error)
@@ -503,10 +552,29 @@ package func discoverWorkspaceSources(rootPath: String) throws -> WorkspaceSourc
 
     var sourceFiles: Set<String> = []
     var externalSourceLinks: [WorkspaceExternalSourceLink] = []
+    var danglingSourceLinks: [WorkspaceDanglingSourceLink] = []
 
     while let itemURL = enumerator.nextObject() as? URL {
         if let enumerationError {
             throw enumerationError
+        }
+
+        // Classify a link whose destination is missing before resolving it.
+        // Foundation strips a `/private` prefix only from paths that exist,
+        // so resolving first would skip the link silently under `/tmp` and
+        // try to read it under any other root.
+        if let missingDestination = danglingLinkDestination(
+            itemURL: itemURL,
+            fileManager: fileManager
+        ) {
+            if let link = danglingWorkspaceSourceLink(
+                itemURL: itemURL,
+                destinationPath: missingDestination,
+                rootPrefix: rootPrefix
+            ) {
+                danglingSourceLinks.append(link)
+            }
+            continue
         }
 
         let itemPath = itemURL
@@ -551,15 +619,89 @@ package func discoverWorkspaceSources(rootPath: String) throws -> WorkspaceSourc
         relativePaths: sourceFiles.sorted(),
         externalSourceLinks: externalSourceLinks.sorted {
             $0.relativePath < $1.relativePath
+        },
+        danglingSourceLinks: danglingSourceLinks.sorted {
+            $0.relativePath < $1.relativePath
         }
     )
+}
+
+/// Returns the absolute destination of a symbolic link whose destination does
+/// not exist, or `nil` for anything else (a regular item, or a link that
+/// resolves, inside or outside the root).
+private func danglingLinkDestination(
+    itemURL: URL,
+    fileManager: FileManager
+) -> String? {
+    guard (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]))?
+        .isSymbolicLink == true else {
+        return nil
+    }
+    let itemPath = itemURL.path(percentEncoded: false)
+    // `fileExists(atPath:)` follows every link in the chain.
+    guard !fileManager.fileExists(atPath: itemPath),
+          let rawDestination = try? fileManager.destinationOfSymbolicLink(
+            atPath: itemPath
+          ) else {
+        return nil
+    }
+    let destinationURL = rawDestination.hasPrefix("/")
+        ? URL(fileURLWithPath: rawDestination)
+        : itemURL.deletingLastPathComponent()
+            .appendingPathComponent(rawDestination)
+    return destinationURL.standardizedFileURL.path(percentEncoded: false)
+}
+
+/// Builds the report for a dangling link that names a Swift source, located
+/// the same way as an external link: only the containing directory is
+/// resolved, so the link keeps its own name and root-relative spelling.
+private func danglingWorkspaceSourceLink(
+    itemURL: URL,
+    destinationPath: String,
+    rootPrefix: String
+) -> WorkspaceDanglingSourceLink? {
+    guard itemURL.pathExtension == "swift"
+        || URL(fileURLWithPath: destinationPath).pathExtension == "swift",
+          let relativePath = rootRelativeLinkPath(
+            itemURL: itemURL,
+            rootPrefix: rootPrefix
+          ) else {
+        return nil
+    }
+    return WorkspaceDanglingSourceLink(
+        relativePath: relativePath,
+        destinationPath: destinationPath
+    )
+}
+
+/// The root-relative location of a link found by the enumerator, or `nil`
+/// when its directory resolves outside the root or into a skipped directory.
+private func rootRelativeLinkPath(
+    itemURL: URL,
+    rootPrefix: String
+) -> String? {
+    let parentPath = itemURL
+        .deletingLastPathComponent()
+        .resolvingSymlinksInPath()
+        .standardizedFileURL
+        .path(percentEncoded: false)
+    let parentPrefix = parentPath.hasSuffix("/") ? parentPath : parentPath + "/"
+    guard parentPrefix.hasPrefix(rootPrefix) else {
+        return nil
+    }
+    let relativePath = String(parentPrefix.dropFirst(rootPrefix.count))
+        + itemURL.lastPathComponent
+    guard !workspacePathShouldPruneDescendants(relativePath) else {
+        return nil
+    }
+    return relativePath
 }
 
 /// Classifies an enumerated item whose resolved path left the root.
 ///
 /// Only a Swift source link with an existing, non-directory destination is
-/// reported. A dangling link has no destination to omit, and a directory link
-/// is never descended into by the enumerator.
+/// reported here. A dangling link was already classified before resolution,
+/// and a directory link is never descended into by the enumerator.
 private func externalWorkspaceSourceLink(
     itemURL: URL,
     resolvedPath: String,
@@ -573,24 +715,11 @@ private func externalWorkspaceSourceLink(
     }
     var isDirectory = ObjCBool(false)
     guard fileManager.fileExists(atPath: resolvedPath, isDirectory: &isDirectory),
-          !isDirectory.boolValue else {
-        return nil
-    }
-
-    // Resolve only the containing directory so the link keeps its own name
-    // and the same root-relative spelling as every other discovered path.
-    let parentPath = itemURL
-        .deletingLastPathComponent()
-        .resolvingSymlinksInPath()
-        .standardizedFileURL
-        .path(percentEncoded: false)
-    let parentPrefix = parentPath.hasSuffix("/") ? parentPath : parentPath + "/"
-    guard parentPrefix.hasPrefix(rootPrefix) else {
-        return nil
-    }
-    let relativePath = String(parentPrefix.dropFirst(rootPrefix.count))
-        + itemURL.lastPathComponent
-    guard !workspacePathShouldPruneDescendants(relativePath) else {
+          !isDirectory.boolValue,
+          let relativePath = rootRelativeLinkPath(
+            itemURL: itemURL,
+            rootPrefix: rootPrefix
+          ) else {
         return nil
     }
     return WorkspaceExternalSourceLink(

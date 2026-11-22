@@ -793,9 +793,18 @@ top-level directories (such as `.build` and `.git`), build and dependency
 output (`Derived`, `DerivedData`, `SourcePackages`, `Tuist/Dependencies`,
 `Pods`, `Carthage`), and Xcode project and workspace bundles. A file reached
 through a symbolic link is analyzed once, at its real path; a Swift source
-link that resolves outside the root is not analyzed and is named in a stderr
-warning. See [Global DAG Validation](Sources/InnoDI/InnoDI.docc/Validation.md#global-dag-validation)
+link that resolves outside the root, or whose destination does not exist, is
+not analyzed and is named in a stderr warning. See [Global DAG Validation](Sources/InnoDI/InnoDI.docc/Validation.md#global-dag-validation)
 for the full list.
+
+The graph reads edges between containers from syntax, as it reads sibling
+edges. `@SubContainer`, `@SubContainerFactory`, a `Lazy<T>` or `Provider<T>`
+factory parameter, and a call that names the child container type inside a
+`@Provide` argument record an edge. `Type.self` with `with:`, a property
+initializer, `.init(...)`, and a static factory method construct a child
+without one, so cycle detection, `--unused`, and root pruning do not see that
+construction. [Container Edges](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+has the full table.
 
 Explain graph inclusion, inspect reverse impact, and find containers outside
 every explicit root:

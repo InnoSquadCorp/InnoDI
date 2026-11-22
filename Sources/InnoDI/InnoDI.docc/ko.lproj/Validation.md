@@ -88,9 +88,46 @@ swift run InnoDI-DependencyGraph --root . --validate-dag
 
 모든 경로는 먼저 symbolic link를 따라 해석됩니다. root 안의 link로 도달한
 파일은 실제 경로로 한 번만 분석하며, 그 경로가 건너뛰는 디렉터리 안에 있으면
-건너뜁니다. root 밖으로 해석되는 `.swift` link는 분석하지 않습니다. CLI는 그
-link를 stderr의 `warning:` 줄에 표시하고 출력과 exit code는 바꾸지 않습니다.
-link된 디렉터리 안으로는 내려가지 않습니다.
+건너뜁니다. root 밖으로 해석되거나 대상이 존재하지 않는 `.swift` link는
+분석하지 않습니다. CLI와 `InnoDI-DeferredAliasScan`은 `/tmp`를 포함해 어떤
+root에서든 그 link를 stderr의 `warning:` 줄에 표시하고 출력과 exit code는
+바꾸지 않습니다. link된 디렉터리 안으로는 내려가지 않습니다.
+
+### 컨테이너 간 edge
+
+sibling edge와 마찬가지로 컨테이너 사이의 edge도 문법에서 읽습니다. 그래프는
+아래 표기에서만 부모 컨테이너에서 자식 컨테이너로 가는 edge를 기록합니다. 각
+행은 입력별로 기록되는 edge 종류를 JSON `kind` 필드의 이름으로 보여 주며,
+기록하지 않으면 `none`입니다.
+
+| 부모 컨테이너의 표기 | `--root` | `--analysis-manifest` |
+|---|---|---|
+| `@SubContainer var child: ChildContainer` | `ownership` | `ownership` |
+| `@SubContainerFactory(ChildContainer.self, bindings: ...)` | `assistedFactoryOwnership` | `assistedFactoryOwnership` |
+| `@Provide(.shared, ChildContainer.self, with: [...])` | `none` | `none` |
+| `factory: { ... ChildContainer(...) }` | `hard` | `hard` |
+| `factory: { ... ChildContainer.init(...) }` | `hard` | `hard` |
+| `factory: { ... -> ChildContainer in .init(...) }` | `none` | `none` |
+| `factory: { ... Feature.ChildContainer(...) }` | `none` | `hard` |
+| `factory: ChildContainer(...)` | `hard` | `hard` |
+| `factory: Wrapper(child: ChildContainer(...))` | `hard` | `hard` |
+| `factory: ChildContainer.make()` | `none` | `none` |
+| `var child: ChildContainer = ChildContainer(...)` | `none` | `none` |
+| `factory: { (child: Lazy<ChildContainer>) in ... }` | `soft` | `soft` |
+| `factory: { (child: Provider<ChildContainer>) in ... }` | `provider` | `provider` |
+| `var child: ChildContainer { ChildContainer(...) }` | `none` | `none` |
+
+`hard` edge는 `@Provide` 인자 안 어디서든, closure 안이든 아니든, 자식 타입
+이름을 부르는 호출(`ChildContainer(...)` 또는 `ChildContainer.init(...)`)에서
+생깁니다. `asyncFactory:`, `.transient`, on-demand provider도 같은 행을
+따릅니다. module로 한정한 호출은 `--analysis-manifest`에서만 edge를 기록합니다.
+`--root`에는 module 이름이 없기 때문입니다. `with:`를 쓴 `Type.self`, property
+initializer, 암시적 `.init(...)`, static factory method, 그리고 computed
+property나 method처럼 `@Provide` attribute 밖의 코드는 edge 없이 자식을
+생성합니다. cycle 검출, `--why`, `--dependents`, root 도달성은 이런 생성을 보지
+못합니다. 다른 edge가 자식에 닿지 않으면 `--unused`가 그 자식을 나열하고
+`--root-pruning roots`는 그 자식을 뺍니다. 그래프가 자식을 소유해야 한다면
+`@SubContainer`나 `@SubContainerFactory`로 mount하세요.
 
 `validateDAG: false` 컨테이너는 global DAG validation에서 제외되지만, 지원하지
 않는 provider 선언과 명시적 sibling edge의 효과 불일치는 여전히 compile-time

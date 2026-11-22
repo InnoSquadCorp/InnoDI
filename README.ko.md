@@ -764,9 +764,18 @@ swift run InnoDI-DependencyGraph --root . --validate-dag
 디렉터리(`.build`, `.git` 등), 빌드·의존성 출력(`Derived`, `DerivedData`,
 `SourcePackages`, `Tuist/Dependencies`, `Pods`, `Carthage`), Xcode project와
 workspace 번들은 제외합니다. symbolic link로 도달한 파일은 실제 경로로 한 번만
-분석합니다. root 밖으로 해석되는 Swift 소스 link는 분석하지 않고 stderr 경고에
-이름을 표시합니다. 전체 목록은
+분석합니다. root 밖으로 해석되거나 대상이 존재하지 않는 Swift 소스 link는
+분석하지 않고 stderr 경고에 이름을 표시합니다. 전체 목록은
 [Global DAG Validation](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#global-dag-validation)을
+참고하세요.
+
+그래프는 sibling edge처럼 컨테이너 사이의 edge도 문법에서 읽습니다.
+`@SubContainer`, `@SubContainerFactory`, `Lazy<T>`나 `Provider<T>` factory
+파라미터, 그리고 `@Provide` 인자 안에서 자식 컨테이너 타입 이름을 부르는 호출이
+edge를 기록합니다. `with:`를 쓴 `Type.self`, property initializer,
+`.init(...)`, static factory method는 edge 없이 자식을 생성하므로 cycle 검출,
+`--unused`, root pruning은 그 생성을 보지 못합니다. 전체 표는
+[컨테이너 간 edge](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#컨테이너-간-edge)를
 참고하세요.
 
 그래프 포함 경로와 역방향 영향 범위를 확인하고 명시적 루트에서 도달하지

@@ -80,10 +80,17 @@ Current development train: `7.1.0` (unreleased)
   `--root` skips Xcode `DerivedData` and `SourcePackages` directories, so a
   derived-data path inside the repository no longer pulls dependency checkouts
   into the graph. A Swift source linked from outside the root is named on
-  stderr instead of disappearing silently. A container imported only through
+  stderr instead of disappearing silently, and so is a Swift source link whose
+  destination does not exist, under every root: it used to disappear under
+  `/tmp` and fail loading everywhere else. A container imported only through
   an `@_exported import` in another file of the same target now resolves in
   `--analysis-manifest` mode and in the build plugin, instead of failing with
-  `graph.unresolved-container-reference`.
+  `graph.unresolved-container-reference`. A declaration with two container
+  macros fails the graph tools' and the build plugin's declaration preflight
+  with `container.multiple-container-macros` instead of being graphed as one
+  container. [Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+  now lists which construction spellings record an edge between containers;
+  no edge changed.
 - Align `InnoDI-DeferredAliasScan` and the build plugin's
   `deferred-alias.workspace-finding` warnings with the aliases that can
   actually hide `Lazy<T>` or `Provider<T>` at a factory parameter. They now
@@ -192,7 +199,11 @@ declaration never compiled, because each expansion generated the same
 initializer, `Overrides` builder and storage. Now no container attribute
 generates code and only the second one reports. Its fix-it removes an exact
 repeat or an argument-free `@DIContainer`; two attributes that both configure
-the container get none. The generated deferred-dependency cell now receives its
+the container get none. The build plugin's and `InnoDI-DependencyGraph`'s
+full-source declaration preflight report the same error at the same attribute,
+with exit code 1 from the graph CLI, so the plugin now fails before compilation
+and the graph CLI no longer graphs the declaration as the container its first
+attribute describes. The generated deferred-dependency cell now receives its
 member name, as in `_InnoDIDeferredCell<Engine>(member: "engine")`, and its
 runtime trap reads `InnoDI: 'engine' was resolved through a Lazy or Provider
 handle while its container was still initializing, …` instead of `InnoDI
@@ -242,7 +253,14 @@ once, and adds `DerivedData` and `SourcePackages` to the skipped directories;
 lists them all. A `.swift` link that resolves outside the
 root is still not analyzed, but `InnoDI-DependencyGraph` and
 `InnoDI-DeferredAliasScan` now print `warning: skipped '<path>': …` on stderr
-for it; stdout and exit codes are unchanged. The target-scoped resolver adds a
+for it; stdout and exit codes are unchanged. A `.swift` link whose destination
+does not exist gets the same treatment under every root. Under a root below
+`/private`, such as one under `/tmp`, it used to be skipped silently; under any
+other root both tools, and the build plugin's root-path coordinator, failed with
+exit 1 because the link could not be read. The graph's edges between containers
+are unchanged; [Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+now documents which spellings record one. `Type.self` with `with:`, a property
+initializer, and `.init(...)` construct a child without an edge, as before. The target-scoped resolver adds a
 target's `@_exported import` declarations to the imports of every file and
 file-scope alias in that target, so a reference that previously failed now
 yields its edge; a plain `import` in another file still does not count.
@@ -276,9 +294,10 @@ keeps its shape and listing.
 The build plugin's shared-run validation cache key moves to version 14
 (`shared-run-v14`), so a workspace validated by 7.0.x is validated once more
 under the 7.1 lookup rules above: target-scoped custom-init and hierarchy
-lookups, sibling `@_exported import` visibility, the deferred-alias set, and
-root-path discovery. The first build after upgrading revalidates once and
-repopulates the cache; no action is required.
+lookups, sibling `@_exported import` visibility, the deferred-alias set,
+root-path discovery including dangling `.swift` links, and the declaration
+preflight's `container.multiple-container-macros`. The first build after
+upgrading revalidates once and repopulates the cache; no action is required.
 
 The SwiftUI changes keep 7.0 code compiling and behaving the same, with these
 exceptions. A hosted feature root on a `.shared` child now also generates
@@ -419,9 +438,15 @@ swift package show-dependencies
   같은 파일에 도달해도 더 이상 중단되지 않고 그 파일을 한 번만 분석하며,
   `DerivedData`와 `SourcePackages` 디렉터리를 건너뜁니다. root 밖을 가리키는
   Swift 소스 link는 stderr 경고로 표시되고 출력과 exit code는 바뀌지 않습니다.
-  같은 target의 다른 파일에 있는 `@_exported import`로만 보이는 컨테이너가 이제
-  해석되므로, 이를 피하려고 추가한 `import`는 지울 수 있습니다. `--root ""`처럼
-  빈 옵션 값은 이제 인자 오류이므로 현재 디렉터리는 `.`로 지정하세요.
+  대상이 존재하지 않는 Swift 소스 link도 어떤 root에서든 같은 경고로
+  표시됩니다. 이전에는 `/tmp` 아래 root에서는 조용히 빠지고 다른 root에서는
+  exit 1로 실패했습니다. 같은 target의 다른 파일에 있는 `@_exported import`로만
+  보이는 컨테이너가 이제 해석되므로, 이를 피하려고 추가한 `import`는 지울 수
+  있습니다. `--root ""`처럼 빈 옵션 값은 이제 인자 오류이므로 현재 디렉터리는
+  `.`로 지정하세요. 컨테이너 매크로가 둘 붙은 선언은 graph 도구와 build plugin의
+  선언 preflight에서도 `container.multiple-container-macros`로 실패합니다.
+  컨테이너 간 edge는 바뀌지 않았으며, 어떤 생성 표기가 edge를 기록하는지
+  Validation 문서에 표로 정리했습니다.
 - `InnoDI-DeferredAliasScan`과 build plugin의 `deferred-alias.workspace-finding`
   경고가 factory 매개변수에서 실제로 `Lazy<T>`·`Provider<T>`를 가릴 수 있는
   별칭과 일치합니다. 괄호로 감싼 별칭, 그런 별칭의 별칭, 타입·extension 본문 안의

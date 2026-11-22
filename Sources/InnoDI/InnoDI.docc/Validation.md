@@ -91,9 +91,47 @@ The `--root` input analyzes every `.swift` file under the directory and skips:
 Every path is resolved through symbolic links first. A file reached through a
 link inside the root is analyzed once, at its real path, and is skipped when
 that path is in a skipped directory. A `.swift` link that resolves outside the
-root is not analyzed; the CLI names it in a `warning:` line on stderr and
-leaves its output and exit code unchanged. The command does not descend into
-a linked directory.
+root, or whose destination does not exist, is not analyzed; the CLI and
+`InnoDI-DeferredAliasScan` name it in a `warning:` line on stderr and leave
+their output and exit code unchanged, under any root, `/tmp` included. The
+command does not descend into a linked directory.
+
+### Container Edges
+
+Like sibling edges, edges between containers are read from syntax. The graph
+records an edge from a parent container to a child container only for the
+spellings below. Each row gives the edge kind each input records, as the JSON
+`kind` field names it, or `none`.
+
+| Spelling in the parent container | `--root` | `--analysis-manifest` |
+|---|---|---|
+| `@SubContainer var child: ChildContainer` | `ownership` | `ownership` |
+| `@SubContainerFactory(ChildContainer.self, bindings: ...)` | `assistedFactoryOwnership` | `assistedFactoryOwnership` |
+| `@Provide(.shared, ChildContainer.self, with: [...])` | `none` | `none` |
+| `factory: { ... ChildContainer(...) }` | `hard` | `hard` |
+| `factory: { ... ChildContainer.init(...) }` | `hard` | `hard` |
+| `factory: { ... -> ChildContainer in .init(...) }` | `none` | `none` |
+| `factory: { ... Feature.ChildContainer(...) }` | `none` | `hard` |
+| `factory: ChildContainer(...)` | `hard` | `hard` |
+| `factory: Wrapper(child: ChildContainer(...))` | `hard` | `hard` |
+| `factory: ChildContainer.make()` | `none` | `none` |
+| `var child: ChildContainer = ChildContainer(...)` | `none` | `none` |
+| `factory: { (child: Lazy<ChildContainer>) in ... }` | `soft` | `soft` |
+| `factory: { (child: Provider<ChildContainer>) in ... }` | `provider` | `provider` |
+| `var child: ChildContainer { ChildContainer(...) }` | `none` | `none` |
+
+A `hard` edge comes from a call that names the child type,
+`ChildContainer(...)` or `ChildContainer.init(...)`, anywhere in a `@Provide`
+argument, inside a closure or not. `asyncFactory:`, `.transient`, and
+on-demand providers follow the same rows. A module-qualified call records its
+edge only with `--analysis-manifest`, because `--root` has no module names.
+`Type.self` with `with:`, a property initializer, an implicit `.init(...)`, a
+static factory method, and code outside a `@Provide` attribute, such as a
+computed property or a method, construct the child without an edge. Cycle
+detection, `--why`, `--dependents`, and root reachability do not see such a
+construction: unless another edge reaches the child, `--unused` lists it and
+`--root-pruning roots` leaves it out. Mount the child with `@SubContainer` or
+`@SubContainerFactory` when the graph should own it.
 
 `validateDAG: false` containers are excluded from global DAG validation, but
 unsupported provider declarations and effect mismatches on explicit sibling

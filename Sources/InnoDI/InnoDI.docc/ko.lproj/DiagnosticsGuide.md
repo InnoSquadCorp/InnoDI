@@ -330,6 +330,8 @@ struct App {
   코드를 생성하지 않으므로 재선언 오류가 이어지지 않습니다. fix-it은 의미가
   바뀔 수 없을 때만 attribute를 제거합니다. 똑같이 반복된 attribute이거나,
   다른 컨테이너 attribute 옆의 인자 없는 `@DIContainer`인 경우입니다.
+  build-validation plugin과 graph CLI의 full-source preflight도 같은
+  attribute에서 같은 오류를 fix-it 없이 보고합니다.
 - `container.unknown-dependency` — 참조된 이름이 어떤 컨테이너
   멤버에도 매핑되지 않습니다.
 - `container.dependency-cycle` — `Lazy<T>` / `Provider<T>` 간선을 포함한

@@ -621,7 +621,10 @@ private func validateDependencyGraph(
         )
     }
 
-    let labelsByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0.displayName) })
+    let labelsByID = Dictionary(
+        nodes.map { ($0.id, $0.displayName) },
+        uniquingKeysWith: { first, _ in first }
+    )
     var lines: [String] = ["DAG validation failed."]
 
     if let failure = identityCollisionFailure(identityCollisions) {
