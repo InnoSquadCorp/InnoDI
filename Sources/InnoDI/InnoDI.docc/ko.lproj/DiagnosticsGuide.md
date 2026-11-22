@@ -665,9 +665,10 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
   protocol의 availability를 넘는 requirement 자체의 platform `@available`,
   `inout`과 nonescaping closure parameter, parameter pack, `rethrows`, generic
   typed `throws`, `Sendable` protocol의 generic requirement, opaque `some` 타입이
-  여기에 해당합니다. 메시지에는 최대 다섯 개의 member가 해당하는 경우 이유와
-  함께 표시되며, 매크로는 mock을 생성하지 않습니다. 그런 mock은 직접
-  작성하세요.
+  여기에 해당합니다. 메시지에는 최대 다섯 개의 member가 한 줄로, 해당하는
+  경우 이유와 함께 표시됩니다. `#if` 블록은 첫 requirement와 조건으로
+  표시됩니다(예: `debugOnly (inside #if DEBUG)`). 매크로는 mock을 생성하지
+  않습니다. 그런 mock은 직접 작성하세요.
 
 지원하는 member 형태와 생성 storage layout은 <doc:AutoMock>을 참고하세요.
 

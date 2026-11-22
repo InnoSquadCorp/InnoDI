@@ -38,7 +38,7 @@ struct GenerateMockMacroTests {
         let peer = peers.first?.description ?? ""
 
         #expect(peer.contains("func fetch(id: String) async throws -> String"))
-        #expect(peer.contains("var fetchResult: Result<String, _InnoDIMockError>"))
+        #expect(peer.contains("var fetchResult: _InnoDIMockResult<String, _InnoDIMockError>"))
         #expect(peer.contains("try fetchResult.get()"))
         #expect(peer.contains("struct _InnoDIMockNotStubbed: _InnoDIMockError"))
     }
@@ -85,9 +85,9 @@ struct GenerateMockMacroTests {
         let peer = try #require(peers.first?.description)
 
         #expect(context.diagnostics.isEmpty)
-        #expect(peer.contains("var loadResult: Result<String, LoadFailure>?"))
+        #expect(peer.contains("var loadResult: _InnoDIMockResult<String, LoadFailure>?"))
         #expect(peer.contains("func load(id: Int) async throws(LoadFailure) -> String"))
-        #expect(peer.contains("var refreshResult: Result<Void, LoadFailure>?"))
+        #expect(peer.contains("var refreshResult: _InnoDIMockResult<Void, LoadFailure>?"))
         #expect(peer.contains("var missingStubSelectors: [String]"))
         #expect(!peer.contains("Result<String, Error>"))
     }
@@ -259,8 +259,8 @@ struct GenerateMockMacroTests {
 
         #expect(context.diagnostics.isEmpty)
         #expect(peer.contains("DIConcurrentValueBox<String?>(nil)"))
-        #expect(peer.contains("DIConcurrentValueBox<Result<String, SharedFailure>?>(nil)"))
-        #expect(peer.contains("DIConcurrentValueBox<Result<String, _InnoDIMockError>>"))
+        #expect(peer.contains("DIConcurrentValueBox<_InnoDIMockResult<String, SharedFailure>?>(nil)"))
+        #expect(peer.contains("DIConcurrentValueBox<_InnoDIMockResult<String, _InnoDIMockError>>"))
         #expect(peer.contains("DIConcurrentValueBox<_InnoDIMockError?>(nil)"))
         #expect(peer.contains("return __innodi_fetchResultBox.snapshot()"))
         #expect(peer.contains("if let error { throw error }"))
@@ -572,8 +572,8 @@ struct GenerateMockMacroTests {
         )
         let peer = peers.first?.description ?? ""
 
-        #expect(peer.contains("private var __innodi_fetchIdStringResultStorage: Result<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: \"fetchIdStringResult\"))"))
-        #expect(peer.contains("private var __innodi_fetchPageIntResultStorage: Result<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: \"fetchPageIntResult\"))"))
+        #expect(peer.contains("private var __innodi_fetchIdStringResultStorage: _InnoDIMockResult<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: \"fetchIdStringResult\"))"))
+        #expect(peer.contains("private var __innodi_fetchPageIntResultStorage: _InnoDIMockResult<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: \"fetchPageIntResult\"))"))
     }
 
     @Test("GenerateMock keeps unnamed call-record fields unique")

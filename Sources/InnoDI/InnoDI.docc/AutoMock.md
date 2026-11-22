@@ -66,9 +66,11 @@ For each supported protocol member the macro emits the following:
   tests choose between `.success(value)` and `.failure(error)` with
   one assignment. The default failure surfaces a nested
   `_InnoDIMockNotStubbed` error that prints the unstubbed selector
-  name. Generated code spells the untyped error `_InnoDIMockError`, InnoDI's
-  reserved alias of `Error`, so a type named `Error` or `Swift` next to the
-  protocol cannot capture it; the slot is still a `Result<T, any Error>`.
+  name. Generated code spells the untyped error `_InnoDIMockError` and the
+  slot's result `_InnoDIMockResult`, InnoDI's reserved aliases of `Error` and
+  `Result`, so a type named `Error`, `Result`, or `Swift` next to the
+  protocol, or a `Result` that an imported module declares, cannot capture
+  them; the slot is still a `Result<T, any Error>`.
 * **`func name(args) throws` (Void return)** — adds a single
   `var nameThrownError: Error?` hook the generated body re-throws when
   set. Assign `nil` explicitly to mark the success behavior as configured.
@@ -76,6 +78,23 @@ For each supported protocol member the macro emits the following:
 * **`func name(args) throws(Failure) -> T`** — preserves the typed error in
   `Result<T, Failure>?`. Because the macro cannot invent an arbitrary
   `Failure`, validate `missingStubSelectors` before running the operation.
+  The macro reads the clause from its syntax, so `throws (Failure)` with a
+  space, a clause split across lines, and a comment inside it declare the
+  same requirement, and the witness spells it `throws(Failure)`.
+  `throws(any Error)` keeps a typed `Result<T, any Error>?` slot. A failure
+  spelled `Never` or `Swift.Never` cannot be thrown, so the witness returns
+  the stored result without `try`; a typealias of `Never` looks like any
+  other type, and Swift then warns about that `try` inside the expansion.
+* **Requirement attributes** — the witness repeats `@discardableResult`,
+  `@preconcurrency`, and `@_disfavoredOverload` from a function requirement.
+  A call on the mock then does not warn about an unused result, reports a
+  non-`Sendable` capture with the same severity as a call through the
+  protocol, and is not ambiguous where the protocol's overloads are not.
+  `@discardableResult` on a `Void` requirement is not repeated because Swift
+  already warns about it there. Deprecation, renaming, and `noasync` are not
+  repeated either: tests can call the mock directly without those
+  diagnostics, while calls through the protocol keep them. Actor isolation
+  and platform availability follow the rules below.
 * **Overloaded functions** — helper names include selector labels and parameter
   type stems so `fetch(id:)` and `fetch(page:)` do not collide.
 * **Generic functions** — the generated method preserves generic clauses and
@@ -212,6 +231,8 @@ when any of these appear, because that would generate a broken conformance:
   attribute, and Swift infers the mock's isolation from the conformance, so
   test code must reach the mock on that actor.
 * `init` requirements, `typealias` members, and members inside `#if` blocks.
+  The diagnostic names a `#if` block by its first requirement and its
+  condition, such as `debugOnly (inside #if DEBUG)`.
 * Function requirement modifiers other than `mutating`, including
   `nonisolated`, `borrowing`, and `consuming`.
 * `subscript` requirements (no stable lowering yet).
@@ -238,6 +259,15 @@ when any of these appear, because that would generate a broken conformance:
   `where` requirement. Attached peer macros cannot inspect inherited
   requirements across files or modules, so InnoDI fails closed instead of
   emitting a mock with a potentially incomplete conformance.
+
+Generated code spells the other standard types it uses, `String`, `Int`,
+`UInt64`, `Void`, `Sendable`, `Equatable`, and `CustomStringConvertible`,
+without a module prefix, because `Swift.` breaks next to a type named `Swift`.
+A type with one of these names that is visible where the protocol is
+declared, such as a nested `struct String`, captures that spelling, and the
+mock fails to compile inside the expansion. Rename the type or declare the
+protocol outside its scope. `Error` and `Result` go through the reserved
+aliases described above and are not affected.
 
 If the protocol declares no members at all, the macro emits the
 informational `mock.experimental-skeleton` note so adopters can confirm

@@ -677,8 +677,10 @@ codes:
   minimum platforms and the protocol's availability, `inout` and nonescaping
   closure parameters, parameter packs, `rethrows`, generic typed `throws`,
   generic requirements on `Sendable` protocols, and opaque `some` types. The
-  message lists up to five members, with the reason where one applies, and
-  the macro emits no mock; write those mocks by hand.
+  message lists up to five members on one line, with the reason where one
+  applies; a `#if` block appears as its first requirement and its condition,
+  such as `debugOnly (inside #if DEBUG)`. The macro emits no mock; write
+  those mocks by hand.
 
 See <doc:AutoMock> for the supported member shapes and the generated
 storage layout.

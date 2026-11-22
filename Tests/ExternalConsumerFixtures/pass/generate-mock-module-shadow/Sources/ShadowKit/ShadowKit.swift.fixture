@@ -1,3 +1,10 @@
 public struct Swift: Sendable {
     public init() {}
 }
+
+/// A pre-Swift 5 style `Result` that an imported module still declares. It
+/// shadows the standard library's `Result` in every file that imports this
+/// module.
+public enum Result<Value> {
+    case value(Value)
+}

@@ -45,9 +45,9 @@ final class SharedAPIMock: SharedAPI {
             __innodi_loadCallsBox.snapshot()
         }
     }
-    private let __innodi_loadResultBox = InnoDITesting.DIConcurrentValueBox<Result<String, SharedFailure>?>(nil)
+    private let __innodi_loadResultBox = InnoDITesting.DIConcurrentValueBox<_InnoDIMockResult<String, SharedFailure>?>(nil)
     private let __innodi_loadStubbedBox = InnoDITesting.DIConcurrentValueBox(false)
-    var loadResult: Result<String, SharedFailure>? {
+    var loadResult: _InnoDIMockResult<String, SharedFailure>? {
         get {
             __innodiMockState.withCriticalRegion { _ in
                 __innodi_loadResultBox.snapshot()

@@ -60,11 +60,19 @@ Current development train: `7.1.0` (unreleased)
   shadow (`ToolCall2`); results and properties of function types with
   optional results, implicitly unwrapped optionals (`T!`), and types written
   across several lines; `Optional<T>` results that return a stubbed `nil`;
-  throwing mocks next to a type named `Error`; and method names such as
-  `_2fa` and arguments named `await`, `inout`, or `copy`. Now rejected:
+  throwing mocks next to a type named `Error` or `Result`, including a
+  `Result` that an imported module declares; typed throws written with a
+  space or a comment before the parentheses (`throws (Failure)`), which was
+  rejected, and `throws(Never)`, whose mock warned about an unneeded `try`;
+  and method names such as `_2fa` and arguments named `await`, `inout`, or
+  `copy`. A mock's method now repeats the requirement's
+  `@discardableResult`, `@preconcurrency`, and `@_disfavoredOverload`, so
+  ignoring a discardable result on the mock no longer warns. Now rejected:
   `where Self: Parent` inheritance, a requirement's own platform `@available`
   beyond InnoDI's minimum platforms and the protocol's availability, parameter
   packs, and `some` inside a parameter type such as `[some Sequence<Int>]`.
+  `mock.unsupported-member` names a rejected `#if` block on one line, by its
+  first requirement and condition, instead of printing the whole block.
 - Repair the dependency-graph tooling's source discovery and lookups.
   `InnoDI-DependencyGraph --root` no longer crashes with "Duplicate values for
   key" when a Swift file is reachable through a symbolic link inside the root,
@@ -191,12 +199,21 @@ handle while its container was still initializing, …` instead of `InnoDI
 codegen invariant violated: deferred dependency resolved before initialization
 completed.` It fires in exactly the cases it fired before.
 
-`@GenerateMock` changes generated code in two ways that keep its symbol shape.
+`@GenerateMock` changes generated code in ways that keep its symbol shape.
 Untyped errors are spelled `_InnoDIMockError`, a new reserved public alias of
 `Error` in `InnoDI`, instead of `Error`, which a nested or file-scope type named
 `Error` captured; `Swift.Error` was not an option because a type named `Swift`
-hides the module. Slots such as `fetchResult: Result<String, any Error>` keep
-their type. A non-optional `nameReturnValue` slot now counts `nil` as missing,
+hides the module. Throwing slots are spelled through `_InnoDIMockResult`, a
+new reserved public generic alias of `Result`, for the same reason: a nested,
+file-scope, or imported type named `Result` captured them. Slots such as
+`fetchResult: Result<String, any Error>` keep their type. Other standard names
+in generated code, such as `String` and `Sendable`, stay unqualified; the
+`AutoMock` article lists them as a limit. A mock's method repeats the
+requirement's `@discardableResult`, `@preconcurrency`, and
+`@_disfavoredOverload`; deprecation and `noasync` are still not repeated. A
+typed-throws witness is spelled `throws(Failure)` however the requirement
+spaces its clause, and a `throws(Never)` witness returns its stored result
+without `try`. A non-optional `nameReturnValue` slot now counts `nil` as missing,
 so `missingStubSelectors` reports it and agrees with the call, which already
 trapped. An optional result is recognized by its spelling (`T?`, `T!`,
 `Optional<T>`); one behind a typealias stays non-optional, so stub its `nil`
@@ -213,7 +230,10 @@ used already existed at the deployment target. `obsoleted:` and `unavailable`
 fail the same way. `where Self: Parent` fails like `: Parent`; it compiled only
 when `Parent` had no requirements. Member-level deprecation and renaming are
 still accepted. Parameter packs and `some` inside a parameter type, such as
-`[some Sequence<Int>]`, now fail too; their mocks never compiled.
+`[some Sequence<Int>]`, now fail too; their mocks never compiled. The message
+names a `#if` block as its first requirement and condition, such as
+`debugOnly (inside #if DEBUG)`, and prints any other member on one line,
+instead of copying the block's source with its line breaks.
 
 The graph tools' output changes only for inputs they mishandled. Root-path
 discovery resolves every path through symbolic links, keeps each resolved file
@@ -299,7 +319,9 @@ renamed. For `component.custom-global-actor-unsupported`, remove the actor, use
 and move the other's arguments onto it. A log filter or test that matched the
 old deferred-handle trap text needs the new text. A custom global actor whose
 name does not end in `Actor` can be spelled through a typealias that does,
-such as `typealias SessionActor = Session`.
+such as `typealias SessionActor = Session`. A check that matched the
+`mock.unsupported-member` text of a `#if` block or a multi-line member needs
+the one-line name.
 
 A script that passed `--root ""` to mean the current directory must pass `.`.
 Review new `InnoDI-DeferredAliasScan` findings and spell `Lazy<T>` or
@@ -356,9 +378,17 @@ swift package show-dependencies
   거부됩니다. availability를 protocol로 옮기거나 mock을 직접 작성하세요.
   parameter pack과 `[some Sequence<Int>]`처럼 파라미터 타입 안에 쓴 `some`도
   거부되지만, 이런 mock은 원래 컴파일되지 않았습니다.
-  타입이 없는 오류는 `Error`와 같은 별칭 `_InnoDIMockError`로 생성되고, optional이
+  타입이 없는 오류는 `Error`와 같은 별칭 `_InnoDIMockError`로, throwing slot은
+  `Result`와 같은 별칭 `_InnoDIMockResult`로 생성되므로 `Result`라는 타입이
+  옆에 있거나 import한 모듈에 있어도 mock이 컴파일됩니다. optional이
   아닌 `nameReturnValue` slot에 `nil`을 대입하면 missing으로 보고됩니다.
   typealias로 쓴 optional 반환의 `nil`은 `.some(nil)`로 stub하세요.
+  mock 메서드는 requirement의 `@discardableResult`, `@preconcurrency`,
+  `@_disfavoredOverload`를 그대로 붙이고, `throws (Failure)`처럼 공백을 둔
+  typed throws와 `throws(Never)`도 이제 컴파일됩니다.
+  `mock.unsupported-member`는 `#if` 블록을 첫 requirement와 조건으로
+  한 줄에 표시하므로(예: `debugOnly (inside #if DEBUG)`), 이전 메시지에 맞춘
+  검사는 새 문구로 바꾸세요.
 - build plugin이 dependency target에 같은 이름의 선언이 있다는 이유로 정상
   코드를 거부하던 문제가 고쳐졌습니다(`container.custom-init-unsupported`,
   `hierarchy.unsatisfied-dependency`, `hierarchy.ambiguous-child-reference`,
