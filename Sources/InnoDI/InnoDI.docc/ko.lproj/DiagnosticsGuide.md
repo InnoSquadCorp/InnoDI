@@ -514,11 +514,15 @@ struct App {
 - `graph.ambiguous-container-reference` — 한 이름이 여러 컨테이너에
   매칭됐습니다.
 - `graph.unresolved-container-reference` — 컨테이너 참조가 분석한 어떤
-  컨테이너로도 해석되지 않습니다.
+  컨테이너로도 해석되지 않습니다. `--root`에는 module 이름이 없으며,
+  <doc:Validation>의 컨테이너 간 edge 절에 적힌 경우에만 첫 구성 요소를
+  module로 읽습니다.
 - `graph.excluded-container-reference` — 컨테이너 참조가 semantic resolver가
   지원하지 않는 형태입니다. 해당 줄에 이유가 표시됩니다.
 - `graph.duplicate-semantic-identity` — 조건 없는 두 선언이 하나의 컨테이너
-  identity를 공유합니다.
+  identity를 공유합니다. 서로 다른 파일의 file-private 동명 선언과 Xcode plugin
+  Tuist fallback의 서로 다른 module에 있는 동명 선언은 충돌하지 않습니다.
+  <doc:Validation>을 참고하세요.
 - `graph.conditional-identity-unresolved` — 한 컨테이너 identity의 선언들이
   분석이 평가할 수 없는 `#if` 분기를 통해서만 충돌합니다.
 - `graph.root-pruning-no-roots` — `--root-pruning roots`를 요청했지만

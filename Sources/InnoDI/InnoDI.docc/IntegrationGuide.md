@@ -61,11 +61,19 @@ The Xcode plugin API does not expose Tuist's complete cross-project target
 dependency topology. The Tuist fallback therefore validates the full source DAG
 and declaration contracts, but module-edge hierarchy rules that depend on the
 exact target graph still require a topology-aware SwiftPM or CI check. The
-snapshot assigns every source to the target being built, so two containers
-with the same name in different Tuist modules, such as an internal
-`SessionContainer` in each of two features, fail the build with
-`graph.duplicate-semantic-identity` although Swift accepts them. Give each
-container in a Tuist workspace its own name. Xcode
+snapshot also lists every `Project.swift` in the workspace. The coordinator
+reads them to learn which Tuist module declares each source and does not
+validate them as sources; editing one invalidates the cached result. Two
+containers with the same name in different Tuist modules, such as an internal
+`SessionContainer` in each of two features, are therefore both accepted, and
+each module's references reach its own. A reference from another module
+follows that file's imports, or a module qualifier such as
+`FeatureA.SessionContainer`. A source gets a module only when exactly one
+target lists it in a `sources:` argument written as string literals. A target
+built by a helper function, a glob with `excluding:`, or a target without
+`sources:` assigns nothing, and same-named containers in sources without a
+module still fail the build with `graph.duplicate-semantic-identity`; give
+those containers distinct names. Xcode
 commands declare one comment-only output per configuration, effective platform
 and SDK platform inside the plugin work directory:
 `_InnoDIDAGValidation.generated.swift` for a Swift target and

@@ -304,7 +304,11 @@ package enum BootIDProvider {
 // linked file once, skips Xcode `DerivedData` and `SourcePackages`, and skips
 // a `.swift` link whose destination is missing instead of failing on it. It
 // also covers the declaration preflight's `container.multiple-container-macros`
-// for a declaration that carries two container macros.
+// for a declaration that carries two container macros, graph identities that
+// keep same-named containers Swift accepts apart (file-private namesakes in
+// different files, and Tuist-fallback sources that `Project.swift` assigns to
+// different modules), and the root-path reading of a leading component as a
+// module in a reference that would otherwise be reported as unresolved.
 // Version 11 adds the Swift type qualifier required by generated Overrides
 // builders with slots. Unchanged consumers must not reuse pre-helper results.
 // Version 10 covers the 7.0 validator contract: canonical parent key paths,

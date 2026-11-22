@@ -32,6 +32,15 @@ struct ContainerEdgeSpellingTableTests {
             manifestKind: "ownership"
         ),
         Row(
+            documented: "@SubContainer var child: Feature.ChildContainer",
+            members: """
+                @SubContainer(scope: .shared)
+                var child: Feature.ChildContainer
+            """,
+            rootKind: "ownership",
+            manifestKind: "ownership"
+        ),
+        Row(
             documented: "@SubContainerFactory(ChildContainer.self, bindings: ...)",
             members: """
                 @SubContainerFactory(
@@ -89,6 +98,15 @@ struct ContainerEdgeSpellingTableTests {
             manifestKind: "hard"
         ),
         Row(
+            documented: "factory: { ... Feature.ChildContainer(...) }` on `var child: Feature.ChildContainer",
+            members: """
+                @Provide(.shared, factory: { (seed: Int) in Feature.ChildContainer(seed: seed) })
+                var child: Feature.ChildContainer
+            """,
+            rootKind: "hard",
+            manifestKind: "hard"
+        ),
+        Row(
             documented: "factory: ChildContainer(...)",
             members: """
                 @Provide(.shared, factory: ChildContainer(seed: 1))
@@ -130,6 +148,17 @@ struct ContainerEdgeSpellingTableTests {
                 @Provide(.shared, ChildContainer.self, with: [\\Self.seed])
                 var child: ChildContainer
                 @Provide(.shared, factory: { (child: Lazy<ChildContainer>) in LazyHolder(child: child) })
+                var holder: LazyHolder
+            """,
+            rootKind: "soft",
+            manifestKind: "soft"
+        ),
+        Row(
+            documented: "factory: { (child: Lazy<Feature.ChildContainer>) in ... }",
+            members: """
+                @Provide(.shared, Feature.ChildContainer.self, with: [\\Self.seed])
+                var child: Feature.ChildContainer
+                @Provide(.shared, factory: { (child: Lazy<Feature.ChildContainer>) in LazyHolder(child: child) })
                 var holder: LazyHolder
             """,
             rootKind: "soft",

@@ -69,6 +69,21 @@ A container reference resolves through the imports of the file that writes
 it plus every `@_exported import` in any file of the same target, as Swift
 resolves names. A plain `import` in another file of the target does not count.
 
+A manifest identifies a container by its target and declaration path, so two
+declarations of one path normally fail as `graph.duplicate-semantic-identity`.
+Swift accepts two such declarations when no file can see both: each is
+`private` or `fileprivate`, on the declaration or on an enclosing type, and
+they live in different files; or, in the Xcode plugin's Tuist fallback, they
+belong to different Tuist modules (see <doc:IntegrationGuide>). The analysis
+accepts them too, and each takes the identity form `--root` uses, naming its
+file: `<target>::<relative path>#<declaration path>`. Every other container
+keeps `<target>::<declaration path>`. A reference prefers a file-private
+namesake in its own file and never reaches one in another file; in the Tuist
+fallback it prefers its own module's namesake, then one from a module the
+file imports. Two same-named containers that Swift rejects, such as two
+`internal` declarations in one module or a `fileprivate` and an `internal`
+one, still fail.
+
 ## Global DAG Validation
 
 Use the CLI for global graph validation:
@@ -106,25 +121,39 @@ spellings below. Each row gives the edge kind each input records, as the JSON
 | Spelling in the parent container | `--root` | `--analysis-manifest` |
 |---|---|---|
 | `@SubContainer var child: ChildContainer` | `ownership` | `ownership` |
+| `@SubContainer var child: Feature.ChildContainer` | `ownership` | `ownership` |
 | `@SubContainerFactory(ChildContainer.self, bindings: ...)` | `assistedFactoryOwnership` | `assistedFactoryOwnership` |
 | `@Provide(.shared, ChildContainer.self, with: [...])` | `none` | `none` |
 | `factory: { ... ChildContainer(...) }` | `hard` | `hard` |
 | `factory: { ... ChildContainer.init(...) }` | `hard` | `hard` |
 | `factory: { ... -> ChildContainer in .init(...) }` | `none` | `none` |
 | `factory: { ... Feature.ChildContainer(...) }` | `none` | `hard` |
+| `factory: { ... Feature.ChildContainer(...) }` on `var child: Feature.ChildContainer` | `hard` | `hard` |
 | `factory: ChildContainer(...)` | `hard` | `hard` |
 | `factory: Wrapper(child: ChildContainer(...))` | `hard` | `hard` |
 | `factory: ChildContainer.make()` | `none` | `none` |
 | `var child: ChildContainer = ChildContainer(...)` | `none` | `none` |
 | `factory: { (child: Lazy<ChildContainer>) in ... }` | `soft` | `soft` |
+| `factory: { (child: Lazy<Feature.ChildContainer>) in ... }` | `soft` | `soft` |
 | `factory: { (child: Provider<ChildContainer>) in ... }` | `provider` | `provider` |
 | `var child: ChildContainer { ChildContainer(...) }` | `none` | `none` |
 
 A `hard` edge comes from a call that names the child type,
 `ChildContainer(...)` or `ChildContainer.init(...)`, anywhere in a `@Provide`
 argument, inside a closure or not. `asyncFactory:`, `.transient`, and
-on-demand providers follow the same rows. A module-qualified call records its
-edge only with `--analysis-manifest`, because `--root` has no module names.
+on-demand providers follow the same rows. `--root` has no module names. It
+reads a leading component as a module only in a reference it would otherwise
+report as `graph.unresolved-container-reference`: a `@SubContainer` or
+`@SubContainerFactory` child type, a `Lazy` or `Provider` argument whose type
+ends in `Container`, or a call whose property is declared with the same
+spelling ending in `Container`. The component must name no type or typealias
+in the workspace, and the rest must spell a container's declared path; when
+several containers match, the reference reports
+`graph.ambiguous-container-reference`. Any other module-qualified call records
+its edge only with `--analysis-manifest`. `--root` records nothing for it, and
+reading its qualifier as a module would add edges to graphs that validate
+today, including an edge to a same-named container in the root when the
+qualifier names a module outside it.
 `Type.self` with `with:`, a property initializer, an implicit `.init(...)`, a
 static factory method, and code outside a `@Provide` attribute, such as a
 computed property or a method, construct the child without an edge. Cycle

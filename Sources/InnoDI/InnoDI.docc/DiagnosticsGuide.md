@@ -520,11 +520,15 @@ constructed on that actor; see <doc:DIContainer>.
 - `graph.ambiguous-container-reference` — a name matched multiple
   containers.
 - `graph.unresolved-container-reference` — a container reference resolves to
-  no analyzed container.
+  no analyzed container. `--root` has no module names and reads a leading
+  component as a module only where the Container Edges section of
+  <doc:Validation> says it does.
 - `graph.excluded-container-reference` — a container reference uses a shape
   the semantic resolver does not support; the line names the reason.
 - `graph.duplicate-semantic-identity` — two unconditional declarations share
-  one container identity.
+  one container identity. File-private namesakes in different files, and
+  namesakes in different modules of the Xcode plugin's Tuist fallback, do not
+  collide; see <doc:Validation>.
 - `graph.conditional-identity-unresolved` — declarations of one container
   identity collide only through `#if` branches the analysis cannot evaluate.
 - `graph.root-pruning-no-roots` — `--root-pruning roots` was requested, but no

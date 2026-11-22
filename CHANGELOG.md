@@ -31,7 +31,11 @@ Current development train: `7.1.0` (unreleased)
   target that shares a container's name keeps its extension initializers. A
   nested typealias or container in another target no longer answers a bare
   input type or child name in hierarchy validation. A root in a dependency no
-  longer reports the built target's component as an orphan.
+  longer reports the built target's component as an orphan. Same-named
+  containers that Swift accepts no longer fail with
+  `graph.duplicate-semantic-identity`: `private` or `fileprivate` namesakes
+  in different files of one target, and, in a Tuist workspace, containers in
+  different Tuist modules whose `Project.swift` lists their sources.
 - Make five accepted container shapes compile or fail with one InnoDI
   diagnostic instead of an error inside the expansion. A container under a
   custom global actor such as `@SessionActor` keeps that actor on its async
@@ -88,9 +92,14 @@ Current development train: `7.1.0` (unreleased)
   `graph.unresolved-container-reference`. A declaration with two container
   macros fails the graph tools' and the build plugin's declaration preflight
   with `container.multiple-container-macros` instead of being graphed as one
-  container. [Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
-  now lists which construction spellings record an edge between containers;
-  no edge changed.
+  container. `--root` resolves a module-qualified container type, such as
+  `@SubContainer var child: Feature.ChildContainer`, instead of failing with
+  `graph.unresolved-container-reference`, and a reference in a file with a
+  `fileprivate` container of that name resolves to it instead of being
+  ambiguous. [Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+  now lists which construction spellings record an edge between containers.
+  An edge changed only for those module-qualified spellings and where a
+  file-private or Tuist-module namesake used to make a reference ambiguous.
 - Align `InnoDI-DeferredAliasScan` and the build plugin's
   `deferred-alias.workspace-finding` warnings with the aliases that can
   actually hide `Lazy<T>` or `Provider<T>` at a factory parameter. They now
@@ -167,6 +176,31 @@ the snapshot holds a root in the component's target or in a target that
 depends on it. Two targets whose own aliases name different input types still
 fail with `hierarchy.unsatisfied-dependency`, and a coordinator run given a
 workspace root (`--root`) keeps its workspace-wide lookups.
+
+Graph validation, in the build plugin and in `InnoDI-DependencyGraph
+--analysis-manifest`, accepts same-named containers that no file can see
+together. Two `private` or `fileprivate` declarations, on the container or an
+enclosing type, in different files of one target no longer fail with
+`graph.duplicate-semantic-identity`. In a Tuist workspace, the Xcode plugin's
+snapshot now also lists every `Project.swift`; the coordinator reads each
+target's literal `sources:` globs to learn which module declares a source,
+does not validate the manifests as sources, and keeps same-named containers
+of different modules apart. A reference prefers its own file's file-private
+namesake, then its own Tuist module's, then one from a module the file
+imports, and a qualifier such as `FeatureA.SessionContainer` names a Tuist
+module. Only containers that used to collide change identity: each takes the
+file-qualified form `--root` uses, such as
+`xcode:Demo:App::Projects/Demo/FeatureA/Sources/Session.swift#SessionContainer`;
+every other identity is byte-identical. Shapes Swift rejects still fail: two
+`internal` declarations in one module, a `fileprivate` and an `internal` one,
+two in one file, and any namesake whose Tuist module is unknown because no
+target, or more than one, lists its source in string literals. A file that
+sees neither of two file-private namesakes still reports
+`graph.ambiguous-container-reference`. A `Lazy` or `Provider` argument that
+used to be dropped silently as ambiguous may now resolve to its file's or
+module's namesake and record its edge, so a cycle through it is now reported,
+as it is when the other namesake is renamed. Editing a `Project.swift` now
+reruns the Tuist workspace's gate instead of reusing its cached result.
 
 The container macros change generated spellings that callers never write. The
 `withOverrides` generic parameter is now `_InnoDIOperationResult` (was
@@ -257,8 +291,22 @@ for it; stdout and exit codes are unchanged. A `.swift` link whose destination
 does not exist gets the same treatment under every root. Under a root below
 `/private`, such as one under `/tmp`, it used to be skipped silently; under any
 other root both tools, and the build plugin's root-path coordinator, failed with
-exit 1 because the link could not be read. The graph's edges between containers
-are unchanged; [Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+exit 1 because the link could not be read. `--root` has no module names, and a
+reference that it reports when it does not resolve now reads a leading
+component as a module: a `@SubContainer` or `@SubContainerFactory` child type,
+a `Lazy` or `Provider` argument ending in `Container`, and a call whose
+property has the same spelling ending in `Container`. The component must name
+no type or typealias in the workspace and the rest must spell exactly one
+container's declared path, so `@SubContainer var child: Feature.ChildContainer`
+records its ownership edge instead of failing with
+`graph.unresolved-container-reference`, and several matching containers report
+`graph.ambiguous-container-reference`. A module-qualified call that `--root`
+does not report still records no edge. A reference in a file that declares a
+`fileprivate` container of the referenced name resolves to that container in
+`--root` as well, instead of being ambiguous. Root-path identities are
+unchanged.
+Otherwise the graph's edges between containers are unchanged;
+[Validation](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
 now documents which spellings record one. `Type.self` with `with:`, a property
 initializer, and `.init(...)` construct a child without an edge, as before. The target-scoped resolver adds a
 target's `@_exported import` declarations to the imports of every file and
@@ -295,8 +343,9 @@ The build plugin's shared-run validation cache key moves to version 14
 (`shared-run-v14`), so a workspace validated by 7.0.x is validated once more
 under the 7.1 lookup rules above: target-scoped custom-init and hierarchy
 lookups, sibling `@_exported import` visibility, the deferred-alias set,
-root-path discovery including dangling `.swift` links, and the declaration
-preflight's `container.multiple-container-macros`. The first build after
+root-path discovery including dangling `.swift` links, the declaration
+preflight's `container.multiple-container-macros`, same-named containers
+that Swift accepts, and the root-path module qualifier. The first build after
 upgrading revalidates once and repopulates the cache; no action is required.
 
 The SwiftUI changes keep 7.0 code compiling and behaving the same, with these
@@ -346,7 +395,12 @@ A script that passed `--root ""` to mean the current directory must pass `.`.
 Review new `InnoDI-DeferredAliasScan` findings and spell `Lazy<T>` or
 `Provider<T>` directly at the factory parameters that use them. An
 `import` added only to work around `graph.unresolved-container-reference` for
-a sibling file's `@_exported import` can be removed.
+a sibling file's `@_exported import` can be removed. A container renamed only
+because its `fileprivate` namesake in another file, or its namesake in another
+Tuist module, failed with `graph.duplicate-semantic-identity` can take its
+name back; for the Tuist case, list the module's sources in its target's
+`sources:` as string literals. A `--root` check that failed on a
+module-qualified `@SubContainer` type no longer needs an unqualified spelling.
 
 After `InnoDI-Migrate --write --swiftui-import-access <access>`, pass the same
 option to the follow-up `InnoDI-Migrate --check` and to `InnoDI-Doctor`. A
@@ -445,8 +499,20 @@ swift package show-dependencies
   있습니다. `--root ""`처럼 빈 옵션 값은 이제 인자 오류이므로 현재 디렉터리는
   `.`로 지정하세요. 컨테이너 매크로가 둘 붙은 선언은 graph 도구와 build plugin의
   선언 preflight에서도 `container.multiple-container-macros`로 실패합니다.
-  컨테이너 간 edge는 바뀌지 않았으며, 어떤 생성 표기가 edge를 기록하는지
-  Validation 문서에 표로 정리했습니다.
+  어떤 생성 표기가 edge를 기록하는지 Validation 문서에 표로 정리했습니다.
+  `--root`는 해석하지 못하면 보고할 참조에서 `Feature.ChildContainer`처럼
+  module로 한정한 컨테이너 타입을 해석하므로, `@SubContainer`에 module을 붙인
+  타입을 이제 그대로 써도 됩니다. 컨테이너 간 edge는 이 module 한정 참조와, 같은
+  이름의 file-private·Tuist module 컨테이너 때문에 모호하던 참조에서만
+  바뀌었습니다.
+- build plugin과 `--analysis-manifest` 그래프 검증이 Swift가 받아들이는 같은
+  이름의 컨테이너를 더 이상 `graph.duplicate-semantic-identity`로 거부하지
+  않습니다. 한 target의 서로 다른 파일에 있는 `private`·`fileprivate` 동명
+  컨테이너와, Tuist workspace에서 `Project.swift`가 소스를 나열한 서로 다른 Tuist
+  module의 동명 컨테이너가 해당합니다. 이 충돌을 피하려고 바꾼 이름은 되돌릴 수
+  있으며, Tuist에서는 그 module의 소스를 target의 `sources:`에 문자열 literal로
+  나열하세요. 전에 충돌하던 컨테이너만 `--root`가 쓰는 파일 한정 identity로
+  바뀌고, 나머지 identity는 그대로입니다.
 - `InnoDI-DeferredAliasScan`과 build plugin의 `deferred-alias.workspace-finding`
   경고가 factory 매개변수에서 실제로 `Lazy<T>`·`Provider<T>`를 가릴 수 있는
   별칭과 일치합니다. 괄호로 감싼 별칭, 그런 별칭의 별칭, 타입·extension 본문 안의
@@ -455,8 +521,8 @@ swift package show-dependencies
   `Lazy<T>`·`Provider<T>`를 직접 쓰세요.
 - build plugin의 shared-run 검증 캐시 키가 version 14(`shared-run-v14`)로
   바뀌었습니다. 7.0.x에서 검증한 workspace는 업그레이드 후 첫 빌드에서 7.1
-  규칙으로 한 번 다시 검증되고 캐시가 다시 채워집니다. 별도 조치는 필요하지
-  않습니다.
+  규칙(같은 이름 컨테이너의 identity와 `--root`의 module 한정자 포함)으로 한 번
+  다시 검증되고 캐시가 다시 채워집니다. 별도 조치는 필요하지 않습니다.
 - `InnoDI-Doctor`가 정상이거나 올바르게 변환된 프로젝트를 깨진 것으로 보고하던
   문제가 고쳐졌습니다. Doctor가 `--swiftui-import-access`를 받아 그 선택으로
   검사·적용하므로, `--swiftui-import-access internal`로 변환한 root는

@@ -776,7 +776,12 @@ edge를 기록합니다. `with:`를 쓴 `Type.self`, property initializer,
 `.init(...)`, static factory method는 edge 없이 자식을 생성하므로 cycle 검출,
 `--unused`, root pruning은 그 생성을 보지 못합니다. 전체 표는
 [컨테이너 간 edge](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#컨테이너-간-edge)를
-참고하세요.
+참고하세요. module 이름이 없는 `--root`가 `Feature.ChildContainer`를 module로
+한정한 컨테이너로 읽는 경우도 그 표에 있습니다. 서로 다른 파일에 있는 같은
+이름의 file-private 컨테이너와 Xcode plugin snapshot에서 서로 다른 Tuist module에
+있는 같은 이름의 컨테이너는 별개의 컨테이너입니다. 이들의 identity는
+[Build Validation](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#build-validation)에
+설명되어 있습니다.
 
 그래프 포함 경로와 역방향 영향 범위를 확인하고 명시적 루트에서 도달하지
 못하는 컨테이너 찾기:

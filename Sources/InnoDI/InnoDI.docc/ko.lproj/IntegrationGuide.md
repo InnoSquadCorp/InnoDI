@@ -56,11 +56,18 @@ Tuist workspace에서는 workspace root를 찾고 하나의 production-source sn
 Xcode plugin API는 Tuist의 전체 교차 project target dependency topology를 제공하지
 않습니다. 따라서 Tuist fallback은 full source DAG와 declaration contract를 검증하지만,
 정확한 target graph에 의존하는 module-edge hierarchy 규칙은 topology-aware SwiftPM
-또는 CI 검증이 추가로 필요합니다. snapshot은 모든 소스를 빌드 중인 target에
-속한 것으로 다루므로, 두 feature에 각각 internal `SessionContainer`를 두는
-것처럼 서로 다른 Tuist module에 같은 이름의 컨테이너가 있으면 Swift는 받아들이지만
-빌드는 `graph.duplicate-semantic-identity`로 실패합니다. Tuist workspace의
-컨테이너에는 각각 다른 이름을 붙이세요. Xcode command는 plugin work directory 안에서
+또는 CI 검증이 추가로 필요합니다. snapshot에는 workspace의 모든 `Project.swift`도
+들어갑니다. coordinator는 이 파일로 각 소스를 선언한 Tuist module을 알아내며,
+이 파일을 소스로 검증하지는 않습니다. 이 파일을 고치면 캐시된 결과는 무효가
+됩니다. 그래서 두 feature에 각각 internal `SessionContainer`를 두는 것처럼 서로
+다른 Tuist module에 같은 이름의 컨테이너가 있으면 둘 다 받아들이고, 각 module의
+참조는 자기 module의 컨테이너로 해석합니다. 다른 module에서 쓴 참조는 그 파일의
+import나 `FeatureA.SessionContainer` 같은 module 한정자를 따릅니다. 소스는 문자열
+literal로 쓴 `sources:` 인자에 그 소스를 나열한 target이 정확히 하나일 때만
+module을 얻습니다. helper 함수로 만든 target, `excluding:`을 쓴 glob, `sources:`가
+없는 target은 아무 소스에도 module을 정하지 않으며, module이 없는 소스에 같은
+이름의 컨테이너가 있으면 빌드는 여전히 `graph.duplicate-semantic-identity`로
+실패합니다. 그런 컨테이너에는 각각 다른 이름을 붙이세요. Xcode command는 plugin work directory 안에서
 configuration, effective platform, SDK platform마다 주석만 있는 output 하나를
 선언합니다. Swift target은 `_InnoDIDAGValidation.generated.swift`, Clang target은
 `_InnoDIDAGValidation.generated.h`입니다. 따라서 multi-destination variant끼리

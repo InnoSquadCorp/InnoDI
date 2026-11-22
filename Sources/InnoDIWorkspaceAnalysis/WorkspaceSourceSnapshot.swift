@@ -26,12 +26,29 @@ private let workspaceSourceSkippedPathComponentSuffixes = [
     ".xcworkspace"
 ]
 
+/// The Swift module that declares a source when the snapshot's target holds
+/// the sources of several modules: the Tuist fallback, where the Xcode plugin
+/// validates every production source of the workspace as one target.
+/// `Project.swift` supplies it; a source it does not assign has none.
+package struct WorkspaceSourceModuleScope: Hashable, Sendable {
+    /// Unique per declaring target across the workspace.
+    package let id: String
+    /// The Swift module name a qualified reference or an `import` spells.
+    package let moduleName: String
+
+    package init(id: String, moduleName: String) {
+        self.id = id
+        self.moduleName = moduleName
+    }
+}
+
 package struct WorkspaceSourceFile {
     package let relativePath: String
     package let fileURL: URL
     package let syntax: SourceFileSyntax
     package let targetID: WorkspaceTargetID?
     package let origin: WorkspaceAnalysisSourceOrigin?
+    package let moduleScope: WorkspaceSourceModuleScope?
 
     package var filePath: String {
         fileURL.path(percentEncoded: false)
@@ -52,13 +69,28 @@ package struct WorkspaceSourceFile {
         fileURL: URL,
         syntax: SourceFileSyntax,
         targetID: WorkspaceTargetID? = nil,
-        origin: WorkspaceAnalysisSourceOrigin? = nil
+        origin: WorkspaceAnalysisSourceOrigin? = nil,
+        moduleScope: WorkspaceSourceModuleScope? = nil
     ) {
         self.relativePath = relativePath
         self.fileURL = fileURL
         self.syntax = syntax
         self.targetID = targetID
         self.origin = origin
+        self.moduleScope = moduleScope
+    }
+
+    package func withModuleScope(
+        _ moduleScope: WorkspaceSourceModuleScope?
+    ) -> Self {
+        Self(
+            relativePath: relativePath,
+            fileURL: fileURL,
+            syntax: syntax,
+            targetID: targetID,
+            origin: origin,
+            moduleScope: moduleScope
+        )
     }
 }
 

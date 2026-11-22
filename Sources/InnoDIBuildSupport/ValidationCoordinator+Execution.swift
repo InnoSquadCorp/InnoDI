@@ -203,10 +203,15 @@ struct ValidationLockedRunExecutor<Runner: ValidationCommandRunning> {
         let customInitStartTime = validationNow()
         let workspaceSnapshot: WorkspaceSourceSnapshot
         if let analysisManifest {
-            workspaceSnapshot = try loadWorkspaceSourceSnapshot(
-                validated: analysisManifest,
-                reusingParsedSources: signatureCollectionOutput.parsedSources,
-                capturedSourceBytes: signatureCollectionOutput.capturedSourceBytes
+            // The Tuist fallback lists the workspace's `Project.swift` files
+            // so their captured bytes are part of the signature; they assign
+            // each source its module and are not validated as sources.
+            workspaceSnapshot = TuistFallbackModuleScopes.assign(
+                to: try loadWorkspaceSourceSnapshot(
+                    validated: analysisManifest,
+                    reusingParsedSources: signatureCollectionOutput.parsedSources,
+                    capturedSourceBytes: signatureCollectionOutput.capturedSourceBytes
+                )
             )
         } else {
             workspaceSnapshot = try loadWorkspaceSourceSnapshot(

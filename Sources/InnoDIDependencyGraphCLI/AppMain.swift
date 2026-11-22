@@ -78,7 +78,9 @@ package func runDependencyGraphCLI() -> Int32 {
             let manifest = try loadWorkspaceAnalysisManifest(
                 at: URL(fileURLWithPath: path)
             )
-            snapshot = try loadWorkspaceSourceSnapshot(manifest: manifest)
+            snapshot = TuistFallbackModuleScopes.assign(
+                to: try loadWorkspaceSourceSnapshot(manifest: manifest)
+            )
             primaryTargetID = manifest.primaryTargetID
         case .root(let rootPath):
             primaryTargetID = nil

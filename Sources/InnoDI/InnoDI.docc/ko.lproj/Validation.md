@@ -68,6 +68,21 @@ scope로 쓰고, 모든 component를 모든 root에 대해 검사합니다.
 target의 어느 파일에 있든 모든 `@_exported import`로 해석됩니다. target의 다른
 파일에 있는 일반 `import`는 포함되지 않습니다.
 
+manifest는 컨테이너를 target과 선언 경로로 식별하므로, 경로가 같은 두 선언은
+보통 `graph.duplicate-semantic-identity`로 실패합니다. Swift는 어느 파일에서도 두
+선언을 함께 볼 수 없을 때 이런 두 선언을 받아들입니다. 선언 자신이나 감싸는
+타입이 `private` 또는 `fileprivate`이고 두 선언이 서로 다른 파일에 있는 경우,
+또는 Xcode plugin의 Tuist fallback에서 두 선언이 서로 다른 Tuist module에 속하는
+경우입니다(<doc:IntegrationGuide> 참고). 분석도 이 둘을 받아들이며, 각 선언은
+`--root`가 쓰는 형태처럼 파일 이름을 담은 identity
+`<target>::<relative path>#<declaration path>`를 받습니다. 다른 컨테이너는 모두
+`<target>::<declaration path>`를 그대로 유지합니다. 참조는 자기 파일의
+file-private 동명 선언을 우선하고, 다른 파일의 file-private 선언에는 닿지
+않습니다. Tuist fallback에서는 자기 module의 동명 선언을 우선하고, 그다음 파일이
+import한 module의 선언을 따릅니다. 한 module의 `internal` 선언 둘이나
+`fileprivate` 선언과 `internal` 선언처럼 Swift가 거부하는 같은 이름의 두
+컨테이너는 여전히 실패합니다.
+
 ## Global DAG Validation
 
 Global graph 검증에는 CLI를 사용하세요.
@@ -103,25 +118,38 @@ sibling edge와 마찬가지로 컨테이너 사이의 edge도 문법에서 읽�
 | 부모 컨테이너의 표기 | `--root` | `--analysis-manifest` |
 |---|---|---|
 | `@SubContainer var child: ChildContainer` | `ownership` | `ownership` |
+| `@SubContainer var child: Feature.ChildContainer` | `ownership` | `ownership` |
 | `@SubContainerFactory(ChildContainer.self, bindings: ...)` | `assistedFactoryOwnership` | `assistedFactoryOwnership` |
 | `@Provide(.shared, ChildContainer.self, with: [...])` | `none` | `none` |
 | `factory: { ... ChildContainer(...) }` | `hard` | `hard` |
 | `factory: { ... ChildContainer.init(...) }` | `hard` | `hard` |
 | `factory: { ... -> ChildContainer in .init(...) }` | `none` | `none` |
 | `factory: { ... Feature.ChildContainer(...) }` | `none` | `hard` |
+| `factory: { ... Feature.ChildContainer(...) }` on `var child: Feature.ChildContainer` | `hard` | `hard` |
 | `factory: ChildContainer(...)` | `hard` | `hard` |
 | `factory: Wrapper(child: ChildContainer(...))` | `hard` | `hard` |
 | `factory: ChildContainer.make()` | `none` | `none` |
 | `var child: ChildContainer = ChildContainer(...)` | `none` | `none` |
 | `factory: { (child: Lazy<ChildContainer>) in ... }` | `soft` | `soft` |
+| `factory: { (child: Lazy<Feature.ChildContainer>) in ... }` | `soft` | `soft` |
 | `factory: { (child: Provider<ChildContainer>) in ... }` | `provider` | `provider` |
 | `var child: ChildContainer { ChildContainer(...) }` | `none` | `none` |
 
 `hard` edge는 `@Provide` 인자 안 어디서든, closure 안이든 아니든, 자식 타입
 이름을 부르는 호출(`ChildContainer(...)` 또는 `ChildContainer.init(...)`)에서
 생깁니다. `asyncFactory:`, `.transient`, on-demand provider도 같은 행을
-따릅니다. module로 한정한 호출은 `--analysis-manifest`에서만 edge를 기록합니다.
-`--root`에는 module 이름이 없기 때문입니다. `with:`를 쓴 `Type.self`, property
+따릅니다. `--root`에는 module 이름이 없습니다. 그래서 해석하지 못하면
+`graph.unresolved-container-reference`로 보고할 참조에서만 첫 구성 요소를
+module로 읽습니다. 그런 참조는 `@SubContainer`나 `@SubContainerFactory`의 자식
+타입, 타입이 `Container`로 끝나는 `Lazy`나 `Provider` 인자, 그리고 같은 표기로
+선언되고 `Container`로 끝나는 property의 호출입니다. 첫 구성 요소는 workspace의
+어떤 타입이나 typealias 이름과도 같지 않아야 하고, 나머지는 컨테이너가 선언된
+경로와 같아야 합니다. 맞는 컨테이너가 여럿이면 참조는
+`graph.ambiguous-container-reference`를 보고합니다. 그 밖의 module 한정 호출은
+`--analysis-manifest`에서만 edge를 기록합니다. `--root`는 이런 호출에 아무것도
+기록하지 않으며, 한정자를 module로 읽으면 지금 검증을 통과하는 그래프에 edge가
+늘어납니다. 한정자가 root 밖의 module을 가리킬 때 root 안의 같은 이름 컨테이너로
+가는 edge도 그중 하나입니다. `with:`를 쓴 `Type.self`, property
 initializer, 암시적 `.init(...)`, static factory method, 그리고 computed
 property나 method처럼 `@Provide` attribute 밖의 코드는 edge 없이 자식을
 생성합니다. cycle 검출, `--why`, `--dependents`, root 도달성은 이런 생성을 보지

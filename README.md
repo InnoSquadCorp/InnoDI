@@ -804,7 +804,12 @@ factory parameter, and a call that names the child container type inside a
 initializer, `.init(...)`, and a static factory method construct a child
 without one, so cycle detection, `--unused`, and root pruning do not see that
 construction. [Container Edges](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
-has the full table.
+has the full table, including where `--root`, which has no module names,
+reads `Feature.ChildContainer` as a module-qualified container. File-private
+containers with one name in different files, and same-named containers in
+different Tuist modules of the Xcode plugin's snapshot, are separate
+containers; [Build Validation](Sources/InnoDI/InnoDI.docc/Validation.md#build-validation)
+describes their identities.
 
 Explain graph inclusion, inspect reverse impact, and find containers outside
 every explicit root:
