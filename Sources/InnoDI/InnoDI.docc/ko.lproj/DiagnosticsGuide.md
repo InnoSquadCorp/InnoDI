@@ -527,6 +527,10 @@ struct App {
   분석이 평가할 수 없는 `#if` 분기를 통해서만 충돌합니다.
 - `graph.root-pruning-no-roots` — `--root-pruning roots`를 요청했지만
   `@DIContainerRole(role: ContainerRole.root)`를 선언한 컨테이너가 없습니다.
+- `workspace.skipped-source-link` (`--root`를 받은 build coordinator, warning) —
+  root 아래의 Swift source link가 root 밖으로 이어지거나 대상이 없어서 그 실행이
+  검증하지 않았습니다. graph CLI는 같은 link를 stderr에 출력합니다. link를
+  복구하거나 지우거나, 대상을 소유한 package를 검증하세요.
 
 ## SwiftUI 진단
 

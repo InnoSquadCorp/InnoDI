@@ -67,7 +67,13 @@ literal로 쓴 `sources:` 인자에 그 소스를 나열한 target이 정확히 
 module을 얻습니다. helper 함수로 만든 target, `excluding:`을 쓴 glob, `sources:`가
 없는 target은 아무 소스에도 module을 정하지 않으며, module이 없는 소스에 같은
 이름의 컨테이너가 있으면 빌드는 여전히 `graph.duplicate-semantic-identity`로
-실패합니다. 그런 컨테이너에는 각각 다른 이름을 붙이세요. Xcode command는 plugin work directory 안에서
+실패합니다. 그런 컨테이너에는 각각 다른 이름을 붙이세요. hierarchy validation도
+같은 module을 씁니다. 같은 이름의 child가 여럿이면 `@SubContainer`는 parent 자신의
+module을 먼저, 그다음 parent 파일이 import하는 module을 찾아가며, module 한정자는
+그 module의 컨테이너를 고릅니다. component는 자기 module이나 `import` 선언을 따라
+그 module에 닿는 module에 있는 root가 그 component를 mount할 수 있을 때만
+`hierarchy.orphan-component`로 보고됩니다. module이 없는 component나 root는 여전히
+모든 root에 대해 검사합니다. Xcode command는 plugin work directory 안에서
 configuration, effective platform, SDK platform마다 주석만 있는 output 하나를
 선언합니다. Swift target은 `_InnoDIDAGValidation.generated.swift`, Clang target은
 `_InnoDIDAGValidation.generated.h`입니다. 따라서 multi-destination variant끼리

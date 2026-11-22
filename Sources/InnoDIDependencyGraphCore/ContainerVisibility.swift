@@ -276,12 +276,11 @@ func rootModuleQualifiedResolution(
     declaredTypeNames: Set<String>
 ) -> (SemanticTypeReference) -> GraphContainerResolution? {
     { reference in
-        guard reference.components.count > 1,
-              let qualifier = reference.components.first,
-              !declaredTypeNames.contains(qualifier) else {
+        guard let path = reference.moduleQualifiedRemainder(
+            declaredTypeNames: declaredTypeNames
+        ) else {
             return nil
         }
-        let path = reference.components.dropFirst().joined(separator: ".")
         guard let ids = allContainerIDsBySemanticPath[path], !ids.isEmpty else {
             return nil
         }

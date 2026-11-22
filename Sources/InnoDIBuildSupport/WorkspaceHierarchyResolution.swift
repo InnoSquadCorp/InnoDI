@@ -1,4 +1,5 @@
 import InnoDICore
+import InnoDIWorkspaceAnalysis
 
 struct PendingHierarchyIssue {
     let parentContainerID: String
@@ -193,11 +194,155 @@ struct HierarchySemanticScopes {
     }
 }
 
+/// Module information for the two snapshots whose module graph has no
+/// boundaries between the modules a workspace really has.
+///
+/// - A root-path snapshot records no module names. A child type that
+///   resolves to nothing as written may spell a module qualifier, read with
+///   `SemanticTypeReference.moduleQualifiedRemainder(declaredTypeNames:)`,
+///   the rule `InnoDI-DependencyGraph --root` applies.
+/// - The Xcode plugin's Tuist fallback puts every workspace source in one
+///   target, and each source the module its `Project.swift` assigns
+///   (`WorkspaceSourceFile.moduleScope`). Among same-named children the
+///   parent's own module wins, then a module its file imports; a qualifier
+///   that names an assigned module selects that module's container.
+///
+/// Every other snapshot uses `.none`, which changes nothing.
+struct HierarchyModuleScopes {
+    private enum Kind {
+        case none
+        case rootPath(declaredTypeNames: Set<String>)
+        case tuistFallback
+    }
+
+    private let kind: Kind
+    private let scopesByFilePath: [String: WorkspaceSourceModuleScope]
+    private let importsByFilePath: [String: Set<String>]
+
+    static let none = HierarchyModuleScopes(
+        kind: .none,
+        scopesByFilePath: [:],
+        importsByFilePath: [:]
+    )
+
+    private init(
+        kind: Kind,
+        scopesByFilePath: [String: WorkspaceSourceModuleScope],
+        importsByFilePath: [String: Set<String>]
+    ) {
+        self.kind = kind
+        self.scopesByFilePath = scopesByFilePath
+        self.importsByFilePath = importsByFilePath
+    }
+
+    static func rootPath(declaredTypeNames: Set<String>) -> Self {
+        Self(
+            kind: .rootPath(declaredTypeNames: declaredTypeNames),
+            scopesByFilePath: [:],
+            importsByFilePath: [:]
+        )
+    }
+
+    /// - Parameter files: each source's path, assigned module, and the
+    ///   modules its top-level imports name.
+    static func tuistFallback(
+        files: [(filePath: String, scope: WorkspaceSourceModuleScope?, imports: Set<String>)]
+    ) -> Self {
+        Self(
+            kind: .tuistFallback,
+            scopesByFilePath: Dictionary(
+                files.compactMap { file in file.scope.map { (file.filePath, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            importsByFilePath: Dictionary(
+                files.map { ($0.filePath, $0.imports) },
+                uniquingKeysWith: { first, second in first.union(second) }
+            )
+        )
+    }
+
+    var isTuistFallback: Bool {
+        if case .tuistFallback = kind { return true }
+        return false
+    }
+
+    func scope(ofFile filePath: String) -> WorkspaceSourceModuleScope? {
+        scopesByFilePath[filePath]
+    }
+
+    func imports(ofFile filePath: String) -> Set<String> {
+        importsByFilePath[filePath] ?? []
+    }
+
+    /// The modules any file assigned to `moduleName` imports.
+    func importedModuleNames(ofModule moduleName: String) -> Set<String> {
+        scopesByFilePath.reduce(into: Set<String>()) { names, entry in
+            if entry.value.moduleName == moduleName {
+                names.formUnion(imports(ofFile: entry.key))
+            }
+        }
+    }
+
+    /// Tuist fallback only: same-named candidates in the parent's own module,
+    /// else in modules the parent's file imports. Leaves the candidates
+    /// unchanged when neither selects one.
+    func narrow(
+        _ candidates: [WorkspaceHierarchyContainerRecord],
+        for parent: WorkspaceHierarchyContainerRecord
+    ) -> [WorkspaceHierarchyContainerRecord] {
+        guard isTuistFallback, candidates.count > 1 else {
+            return candidates
+        }
+        if let parentScope = scope(ofFile: parent.filePath) {
+            let own = candidates.filter { scope(ofFile: $0.filePath) == parentScope }
+            if !own.isEmpty {
+                return own
+            }
+        }
+        let imported = imports(ofFile: parent.filePath)
+        let reachable = candidates.filter { candidate in
+            scope(ofFile: candidate.filePath).map { imported.contains($0.moduleName) } ?? false
+        }
+        return reachable.isEmpty ? candidates : reachable
+    }
+
+    /// The containers a module-qualified child reference names after it
+    /// resolved to nothing as written, with the path they share; `nil` when
+    /// the reference is not read as module-qualified here.
+    func moduleQualifiedCandidates(
+        for reference: SemanticTypeReference,
+        containersByNominalPath: [String: [WorkspaceHierarchyContainerRecord]]
+    ) -> (path: String, candidates: [WorkspaceHierarchyContainerRecord])? {
+        switch kind {
+        case .none:
+            return nil
+        case .rootPath(let declaredTypeNames):
+            guard let path = reference.moduleQualifiedRemainder(
+                declaredTypeNames: declaredTypeNames
+            ), let candidates = containersByNominalPath[path], !candidates.isEmpty else {
+                return nil
+            }
+            return (path, candidates)
+        case .tuistFallback:
+            guard reference.components.count > 1,
+                  let qualifier = reference.components.first else {
+                return nil
+            }
+            let path = reference.components.dropFirst().joined(separator: ".")
+            let candidates = (containersByNominalPath[path] ?? []).filter {
+                scope(ofFile: $0.filePath)?.moduleName == qualifier
+            }
+            return candidates.isEmpty ? nil : (path, candidates)
+        }
+    }
+}
+
 func resolveHierarchyEdges(
     containers: [WorkspaceHierarchyContainerRecord],
     containersByNominalPath: [String: [WorkspaceHierarchyContainerRecord]],
     moduleGraph: WorkspaceModuleGraphSnapshot,
     scopes: HierarchySemanticScopes,
+    moduleScopes: HierarchyModuleScopes = .none,
     modulesByContainerID: [String: ResolvedHierarchyModuleContext]
 ) -> ResolvedHierarchyEdgesResult {
     var pendingIssues: [PendingHierarchyIssue] = []
@@ -224,8 +369,17 @@ func resolveHierarchyEdges(
                 childReference,
                 from: parent
             )
+            var moduleQualified: (path: String, candidates: [WorkspaceHierarchyContainerRecord])?
+            if resolution.state == .unresolved {
+                moduleQualified = moduleScopes.moduleQualifiedCandidates(
+                    for: childReference,
+                    containersByNominalPath: containersByNominalPath
+                )
+            }
             switch resolution.state {
             case .resolved:
+                break
+            case .unresolved where moduleQualified != nil:
                 break
             case .ambiguous:
                 pendingIssues.append(
@@ -259,8 +413,9 @@ func resolveHierarchyEdges(
                 return nil
             }
 
-            guard let childNominalPath = resolution.resolvedPath,
-                  let childCandidates = containersByNominalPath[childNominalPath],
+            guard let childNominalPath = moduleQualified?.path ?? resolution.resolvedPath,
+                  let childCandidates = moduleQualified?.candidates
+                    ?? containersByNominalPath[childNominalPath],
                   !childCandidates.isEmpty else {
                 pendingIssues.append(
                     PendingHierarchyIssue(
@@ -277,13 +432,30 @@ func resolveHierarchyEdges(
                 return nil
             }
 
-            switch resolveHierarchyChildContainer(
-                parent: parent,
-                subContainer: child,
-                childNominalPath: childNominalPath,
-                childCandidates: childCandidates,
-                moduleGraph: moduleGraph
-            ) {
+            // A module qualifier in a root-path snapshot names a module the
+            // snapshot does not know, so the parent's own module cannot
+            // break a tie between its candidates.
+            let childResolution: HierarchyChildResolution
+            if let moduleQualified, !moduleScopes.isTuistFallback,
+               moduleQualified.candidates.count > 1 {
+                childResolution = .ambiguous(
+                    makeAmbiguousChildReferenceIssue(
+                        parent: parent,
+                        subContainer: child,
+                        childNominalPath: childNominalPath,
+                        candidates: moduleQualified.candidates
+                    )
+                )
+            } else {
+                childResolution = resolveHierarchyChildContainer(
+                    parent: parent,
+                    subContainer: child,
+                    childNominalPath: childNominalPath,
+                    childCandidates: moduleScopes.narrow(childCandidates, for: parent),
+                    moduleGraph: moduleGraph
+                )
+            }
+            switch childResolution {
             case .resolved(let childContainer):
                 return ResolvedHierarchyEdge(
                     parentContainerID: parent.containerID,
@@ -517,16 +689,22 @@ func resolvedDependencyMappings(
         break
     }
 
+    // The keys are a dictionary's keys today; build without trapping anyway
+    // so a later change to their source cannot turn a repeated declaration
+    // name into a crash.
     return ResolvedDependencyMappingsResult(
-        mappings: Dictionary(uniqueKeysWithValues: child.inputMembers.keys.compactMap { inputName in
-            guard parent.providedMembers[inputName] != nil else {
-                return nil
-            }
-            return (
-                inputName,
-                ResolvedDependencyMapping(parentName: inputName, location: edge.subContainer.location)
-            )
-        }),
+        mappings: Dictionary(
+            child.inputMembers.keys.compactMap { inputName in
+                guard parent.providedMembers[inputName] != nil else {
+                    return nil
+                }
+                return (
+                    inputName,
+                    ResolvedDependencyMapping(parentName: inputName, location: edge.subContainer.location)
+                )
+            },
+            uniquingKeysWith: { first, _ in first }
+        ),
         issues: []
     )
 }

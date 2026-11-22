@@ -308,7 +308,13 @@ package enum BootIDProvider {
 // keep same-named containers Swift accepts apart (file-private namesakes in
 // different files, and Tuist-fallback sources that `Project.swift` assigns to
 // different modules), and the root-path reading of a leading component as a
-// module in a reference that would otherwise be reported as unresolved.
+// module in a reference that would otherwise be reported as unresolved, in
+// the graph and in hierarchy validation. It also covers hierarchy validation
+// that keeps the Tuist fallback's modules apart (child lookup and the orphan
+// check), and root-path `workspace.skipped-source-link` warnings, whose links
+// join the signature only when a root has one. The on-disk cache and lock
+// formats are unchanged; pruning another signature's directory now takes its
+// lock first.
 // Version 11 adds the Swift type qualifier required by generated Overrides
 // builders with slots. Unchanged consumers must not reuse pre-helper results.
 // Version 10 covers the 7.0 validator contract: canonical parent key paths,
@@ -640,9 +646,11 @@ package enum ValidationCoordinator {
             at: paths.directory,
             withIntermediateDirectories: true
         )
-        try pruneSharedRunDirectories(
+        try await pruneSharedRunDirectories(
             keepingDirectoryName: sharedRunKey,
-            in: stateDirectoryURL
+            in: stateDirectoryURL,
+            staleLockAgeSeconds: lockPolicy.staleLockAgeSeconds,
+            runtime: runtime
         )
 
         if runner.canCacheValidationResult(toolPath: toolPath),

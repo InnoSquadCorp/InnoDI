@@ -101,20 +101,11 @@ struct ValidationSignatureCollector<Parser: ValidationSyntaxParsing> {
         persistManifestUpdates: Bool = true,
         useManifestCache: Bool = true
     ) throws -> ValidationSignatureCollectionResult {
-        let rootURL = URL(fileURLWithPath: rootPath)
-        let sources = try discoverValidationSourceFiles(rootPath: rootPath)
-            .map { relativePath in
-                ValidationSignatureSource(
-                    cacheKey: relativePath,
-                    fileURL: rootURL.appendingPathComponent(relativePath)
-                )
-            }
-        return try collectWithMetrics(
-            sources: sources,
-            signatureScopeRecords: [],
+        try collectOutput(
+            rootPath: rootPath,
             persistManifestUpdates: persistManifestUpdates,
             useManifestCache: useManifestCache
-        )
+        ).result
     }
 
     func collectWithMetrics(
@@ -151,18 +142,23 @@ struct ValidationSignatureCollector<Parser: ValidationSyntaxParsing> {
         useManifestCache: Bool = true
     ) throws -> ValidationSignatureCollectionOutput {
         let rootURL = URL(fileURLWithPath: rootPath)
-        let sources = try discoverValidationSourceFiles(rootPath: rootPath)
+        let discovery = try discoverWorkspaceSources(rootPath: rootPath)
+        let sources = discovery.relativePaths
             .map { relativePath in
                 ValidationSignatureSource(
                     cacheKey: relativePath,
                     fileURL: rootURL.appendingPathComponent(relativePath)
                 )
             }
-        return try collectOutput(
+        let output = try collectOutput(
             sources: sources,
-            signatureScopeRecords: [],
+            signatureScopeRecords: skippedSourceLinkSignatureRecords(discovery),
             persistManifestUpdates: persistManifestUpdates,
             useManifestCache: useManifestCache
+        )
+        return output.withSkippedSourceLinks(
+            external: discovery.externalSourceLinks,
+            dangling: discovery.danglingSourceLinks
         )
     }
 
@@ -387,6 +383,37 @@ struct ValidationSignatureCollectionOutput {
     /// Exact bytes, including trivia, and displayed source paths bind cached
     /// diagnostics to their positions even when a checkout and cache move.
     let sourceContentSignature: String
+    /// Root-path collection only: Swift source links that discovery did not
+    /// analyze because they resolve outside the root.
+    var externalSourceLinks: [WorkspaceExternalSourceLink] = []
+    /// Root-path collection only: Swift source links whose destinations do
+    /// not exist.
+    var danglingSourceLinks: [WorkspaceDanglingSourceLink] = []
+
+    func withSkippedSourceLinks(
+        external: [WorkspaceExternalSourceLink],
+        dangling: [WorkspaceDanglingSourceLink]
+    ) -> Self {
+        var output = self
+        output.externalSourceLinks = external
+        output.danglingSourceLinks = dangling
+        return output
+    }
+}
+
+/// Signature records for the Swift source links root-path discovery
+/// skipped. Each one becomes a `workspace.skipped-source-link` warning in
+/// the validation record, so a link added, removed or retargeted must change
+/// the key of that record. A workspace without such links adds no record and
+/// keeps its signature.
+private func skippedSourceLinkSignatureRecords(
+    _ discovery: WorkspaceSourceDiscovery
+) -> [String] {
+    discovery.externalSourceLinks.map {
+        "skipped-source-link.outside-root:\($0.relativePath.utf8.count):\($0.relativePath)->\($0.destinationPath)"
+    } + discovery.danglingSourceLinks.map {
+        "skipped-source-link.missing-destination:\($0.relativePath.utf8.count):\($0.relativePath)->\($0.destinationPath)"
+    }
 }
 
 /// Convenience entry point used by callers that only need the final signature.
@@ -564,14 +591,6 @@ private func manifestSignatureScopeRecords(
     }
 
     return records
-}
-
-/// Discovers Swift source files that participate in build validation.
-///
-/// The returned paths are relative to `rootPath` and sorted so the final
-/// stable hash does not depend on directory enumeration order.
-func discoverValidationSourceFiles(rootPath: String) throws -> [String] {
-    try discoverWorkspaceSourceFiles(rootPath: rootPath)
 }
 
 func validationPathShouldPruneDescendants(_ path: String) -> Bool {

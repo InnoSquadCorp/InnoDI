@@ -73,7 +73,13 @@ target lists it in a `sources:` argument written as string literals. A target
 built by a helper function, a glob with `excluding:`, or a target without
 `sources:` assigns nothing, and same-named containers in sources without a
 module still fail the build with `graph.duplicate-semantic-identity`; give
-those containers distinct names. Xcode
+those containers distinct names. Hierarchy validation uses the same modules.
+Among same-named children, a `@SubContainer` reaches its parent's own module
+first, then a module the parent's file imports, and a module qualifier selects
+that module's container. A component is reported as
+`hierarchy.orphan-component` only when a root in its own module, or in a
+module that reaches it through `import` declarations, could mount it; a
+component or root without a module is still checked against every root. Xcode
 commands declare one comment-only output per configuration, effective platform
 and SDK platform inside the plugin work directory:
 `_InnoDIDAGValidation.generated.swift` for a Swift target and

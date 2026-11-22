@@ -35,7 +35,12 @@ Current development train: `7.1.0` (unreleased)
   containers that Swift accepts no longer fail with
   `graph.duplicate-semantic-identity`: `private` or `fileprivate` namesakes
   in different files of one target, and, in a Tuist workspace, containers in
-  different Tuist modules whose `Project.swift` lists their sources.
+  different Tuist modules whose `Project.swift` lists their sources. Hierarchy
+  validation in a Tuist workspace uses those modules too, so same-named
+  components of different modules and a component beside an unrelated root no
+  longer fail. Concurrent runs that share the plugin's state directory no
+  longer fail with `POSIXLockError` (`ENOENT`) or validate one signature twice
+  at once when one of them removes the other's cached result.
 - Make five accepted container shapes compile or fail with one InnoDI
   diagnostic instead of an error inside the expansion. A container under a
   custom global actor such as `@SessionActor` keeps that actor on its async
@@ -202,6 +207,36 @@ module's namesake and record its edge, so a cycle through it is now reported,
 as it is when the other namesake is renamed. Editing a `Project.swift` now
 reruns the Tuist workspace's gate instead of reusing its cached result.
 
+Hierarchy validation in the Tuist fallback uses the same modules. Among
+same-named children a `@SubContainer` reaches its parent's own module, then a
+module its parent's file imports, and a qualifier such as
+`FeatureB.SessionContainer` selects that module's container, where all of them
+used to fail with `hierarchy.ambiguous-child-reference` or
+`hierarchy.unresolved-child-reference`. The orphan check reads the module
+graph from `import` declarations: a component is reported as
+`hierarchy.orphan-component` only when a root in its own module, or in a
+module that reaches it through imports, could mount it, as the manifest check
+requires a root in the component's target or a target that depends on it. A
+component of a module that no root's module imports is therefore no longer
+checked in that build; a component or root without an assigned module is
+checked against every root as before. A coordinator run given a workspace root
+(`--root`), which no plugin path uses, reads a module-qualified child type the
+way `InnoDI-DependencyGraph --root` does, and two containers matching it now
+report `hierarchy.ambiguous-child-reference` instead of
+`hierarchy.unresolved-child-reference`. It also records each Swift source link
+it skips as a `workspace.skipped-source-link` warning in its validation
+summary and adds such links to its cache key, so a root with one validates
+once more; the warning never fails the run.
+
+A run removes another signature's cached result only after taking that
+directory's lock as a validating run does, and moves the directory away before
+deleting it. A run waiting for a directory that another run removed now
+recreates it and validates instead of failing with `POSIXLockError` (`ENOENT`),
+and a removal can no longer let a second run take the lock of a signature that
+a first run is still validating. A directory whose lock file holds no
+metadata is now removed only once it is older than `INNODI_STALE_LOCK_AGE`,
+the age at which a waiting run would recover it, instead of at once.
+
 The container macros change generated spellings that callers never write. The
 `withOverrides` generic parameter is now `_InnoDIOperationResult` (was
 `OperationResult`) and the hosted feature-root helper's is `_InnoDIIdentity`
@@ -345,8 +380,10 @@ under the 7.1 lookup rules above: target-scoped custom-init and hierarchy
 lookups, sibling `@_exported import` visibility, the deferred-alias set,
 root-path discovery including dangling `.swift` links, the declaration
 preflight's `container.multiple-container-macros`, same-named containers
-that Swift accepts, and the root-path module qualifier. The first build after
-upgrading revalidates once and repopulates the cache; no action is required.
+that Swift accepts, the root-path module qualifier, Tuist-module hierarchy
+validation, and the root-path `workspace.skipped-source-link` warnings. The
+first build after upgrading revalidates once and repopulates the cache; no
+action is required.
 
 The SwiftUI changes keep 7.0 code compiling and behaving the same, with these
 exceptions. A hosted feature root on a `.shared` child now also generates
@@ -401,6 +438,10 @@ Tuist module, failed with `graph.duplicate-semantic-identity` can take its
 name back; for the Tuist case, list the module's sources in its target's
 `sources:` as string literals. A `--root` check that failed on a
 module-qualified `@SubContainer` type no longer needs an unqualified spelling.
+In a Tuist workspace, a component renamed or given a root-role parent only to
+satisfy hierarchy validation can be restored; a CI job that relied on the
+fallback to report an orphan component in a module that no root's module
+imports must run a topology-aware check, as module-edge rules already require.
 
 After `InnoDI-Migrate --write --swiftui-import-access <access>`, pass the same
 option to the follow-up `InnoDI-Migrate --check` and to `InnoDI-Doctor`. A
@@ -513,6 +554,23 @@ swift package show-dependencies
   있으며, Tuist에서는 그 module의 소스를 target의 `sources:`에 문자열 literal로
   나열하세요. 전에 충돌하던 컨테이너만 `--root`가 쓰는 파일 한정 identity로
   바뀌고, 나머지 identity는 그대로입니다.
+- Tuist workspace의 hierarchy validation도 그 module을 씁니다. 같은 이름의 child가
+  여럿이면 parent 자신의 module, 그다음 parent 파일이 import하는 module의
+  컨테이너를 고르고, `FeatureB.SessionContainer` 같은 한정자는 그 module의
+  컨테이너를 고릅니다. `hierarchy.orphan-component`는 자기 module이나 import로 그
+  module에 닿는 module의 root가 mount할 수 있는 component에만 보고됩니다. 이를
+  피하려고 바꾼 component 이름이나 root role parent는 되돌릴 수 있습니다. 어떤
+  root의 module도 import하지 않는 module의 고아 component를 이 검사에 기대던 CI는
+  module-edge 규칙처럼 topology-aware 검사를 돌리세요.
+- build plugin state directory를 함께 쓰는 동시 실행이 다른 실행의 캐시 결과를
+  지울 때 더 이상 `POSIXLockError`(`ENOENT`)로 실패하거나 한 signature를 동시에 두
+  번 검증하지 않습니다. 결과는 그 디렉터리의 lock을 얻은 실행만 지우고, metadata
+  없는 lock 파일이 있는 디렉터리는 `INNODI_STALE_LOCK_AGE`보다 오래된 뒤에
+  지웁니다.
+- `--root`를 받은 coordinator 실행은 `Feature.ChildContainer` 같은 module 한정
+  child type을 `InnoDI-DependencyGraph --root`처럼 읽고, 건너뛴 Swift source link를
+  validation summary에 `workspace.skipped-source-link` 경고로 기록합니다. 이 경고는
+  실행을 실패시키지 않습니다.
 - `InnoDI-DeferredAliasScan`과 build plugin의 `deferred-alias.workspace-finding`
   경고가 factory 매개변수에서 실제로 `Lazy<T>`·`Provider<T>`를 가릴 수 있는
   별칭과 일치합니다. 괄호로 감싼 별칭, 그런 별칭의 별칭, 타입·extension 본문 안의
@@ -521,7 +579,8 @@ swift package show-dependencies
   `Lazy<T>`·`Provider<T>`를 직접 쓰세요.
 - build plugin의 shared-run 검증 캐시 키가 version 14(`shared-run-v14`)로
   바뀌었습니다. 7.0.x에서 검증한 workspace는 업그레이드 후 첫 빌드에서 7.1
-  규칙(같은 이름 컨테이너의 identity와 `--root`의 module 한정자 포함)으로 한 번
+  규칙(같은 이름 컨테이너의 identity, `--root`의 module 한정자, Tuist module
+  hierarchy validation, `workspace.skipped-source-link` 경고 포함)으로 한 번
   다시 검증되고 캐시가 다시 채워집니다. 별도 조치는 필요하지 않습니다.
 - `InnoDI-Doctor`가 정상이거나 올바르게 변환된 프로젝트를 깨진 것으로 보고하던
   문제가 고쳐졌습니다. Doctor가 `--swiftui-import-access`를 받아 그 선택으로

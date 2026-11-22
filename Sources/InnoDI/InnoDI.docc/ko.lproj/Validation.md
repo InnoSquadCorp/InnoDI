@@ -56,7 +56,15 @@ root-role 컨테이너가 있을 때만 `hierarchy.orphan-component`로 보고�
 dependency의 root는 빌드하는 target의 component를 mount할 수 없으며, 그
 component의 parent는 그것을 mount하는 target을 빌드할 때 검증됩니다. workspace
 root(`--root`)를 받은 coordinator 실행은 이 해석에 workspace 전체를 하나의
-scope로 쓰고, 모든 component를 모든 root에 대해 검사합니다.
+scope로 쓰고, 모든 component를 모든 root에 대해 검사합니다. 이 실행은
+`Feature.ChildContainer` 같은 module-qualified child type을
+`InnoDI-DependencyGraph --root`와 같은 방식으로 읽습니다. 작성된 그대로는
+아무것도 가리키지 않고, 첫 component가 workspace의 어떤 type이나 typealias
+이름도 아니며, 나머지가 컨테이너를 가리킬 때만 그렇게 읽습니다. 그런
+컨테이너가 둘이면 모호합니다. 이 실행은 건너뛴 Swift source link, 즉 root
+밖으로 이어지거나 대상이 없는 link도 하나마다 validation summary에
+`workspace.skipped-source-link` 경고로 기록합니다. 이 경고는 실행을 실패시키지
+않으며, 그런 link를 추가하거나 지우거나 대상을 바꾸면 다시 검증합니다.
 
 빌드 plugin의 소스 manifest는 package 내부 디렉터리의 symlink를 포함해
 선언된 소스의 package-relative 경로를 유지합니다. symlink는 해당 package

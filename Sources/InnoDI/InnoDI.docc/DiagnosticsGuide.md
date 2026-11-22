@@ -533,6 +533,11 @@ constructed on that actor; see <doc:DIContainer>.
   identity collide only through `#if` branches the analysis cannot evaluate.
 - `graph.root-pruning-no-roots` — `--root-pruning roots` was requested, but no
   container declares `@DIContainerRole(role: ContainerRole.root)`.
+- `workspace.skipped-source-link` (build coordinator with `--root`, warning) —
+  a Swift source link under the root resolves outside it, or its destination
+  does not exist, so the run did not validate it. The graph CLI prints the same
+  link on stderr. Restore or remove the link, or validate the package that owns
+  its destination.
 
 ## SwiftUI diagnostics
 

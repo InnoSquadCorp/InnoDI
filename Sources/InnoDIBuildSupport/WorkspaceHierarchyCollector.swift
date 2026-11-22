@@ -23,6 +23,13 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
 
     private(set) var nominalTypes: [SemanticNominalTypeRecord] = []
     private(set) var typeAliases: [SemanticTypeAliasRecord] = []
+    /// Every struct, class, actor, enum, protocol and typealias name at any
+    /// nesting, including a typealias whose target is not a type path. A
+    /// reference whose leading component is one of them is not read as a
+    /// module qualifier.
+    private(set) var declaredTypeNames: Set<String> = []
+    /// Modules named by this file's top-level `import` declarations.
+    private(set) var importedModuleNames: Set<String> = []
 
     var containers: [WorkspaceHierarchyContainerRecord] {
         containerBuilders.values
@@ -90,7 +97,18 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
         visitPostNominal()
     }
 
+    override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
+        // SourceFile > CodeBlockItemList > CodeBlockItem > ImportDecl: an
+        // import inside `#if` is conditional and not counted.
+        if node.parent?.parent?.parent?.is(SourceFileSyntax.self) == true,
+           let moduleName = node.path.first?.name.text {
+            importedModuleNames.insert(moduleName)
+        }
+        return .skipChildren
+    }
+
     override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
+        declaredTypeNames.insert(node.name.text)
         let components = declarationStack + [node.name.text]
         let path = components.joined(separator: ".")
 
@@ -162,6 +180,7 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
         name: String
     ) -> SyntaxVisitorContinueKind {
         declarationStack.append(name)
+        declaredTypeNames.insert(name)
         let declarationPath = declarationStack.joined(separator: ".")
         nominalTypes.append(
             SemanticNominalTypeRecord(path: declarationPath, components: declarationStack)

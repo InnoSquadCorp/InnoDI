@@ -57,7 +57,15 @@ depends on it. A root in a dependency cannot mount the built target's
 component; that component's parent is validated when the target that mounts it
 is built. A coordinator run given a workspace root (`--root`) keeps one
 workspace-wide scope for these lookups and checks every component against every
-root.
+root. It reads a module-qualified child type such as `Feature.ChildContainer`
+as `InnoDI-DependencyGraph --root` does: only when the type resolves to nothing
+as written, the leading component names no type or typealias in the workspace,
+and the rest names a container; two such containers are ambiguous. That run
+also records each Swift source link it skips, one that resolves outside the
+root or whose destination does not exist, as a
+`workspace.skipped-source-link` warning in its validation summary. The warning
+never fails the run, and adding, removing or retargeting such a link
+revalidates.
 
 The build plugin's source manifest preserves each declared source's
 package-relative path, including an in-package directory symlink. The symlink
