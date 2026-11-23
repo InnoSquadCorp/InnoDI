@@ -692,6 +692,129 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
   `#PreviewWithContainer` body closure가 macro가 전달하는 container
   파라미터를 선언하지 않았습니다.
 
+## Doctor·migration 도구 진단
+
+`InnoDI-Doctor`와 `InnoDI-Migrate`는 이 코드를 `InnoDI.` 접두사 없이
+출력합니다. Doctor는 각 코드를 `[ERROR]` 또는 `[WARNING]` 뒤에 코드와 경로를
+붙여 출력하고, schema-v3 JSON 보고서에는 `diagnostics[].id`로 남깁니다.
+Doctor는 healthy 보고서면 `0`, 진단이나 `--apply` 뒤에도 남은 migration 변경,
+실패했거나 확인되지 않은 build가 있으면 `1`, Swift source link처럼 root를 아예
+검사할 수 없으면 `2`(오류가 그 link를 알려 줍니다), 잘못된 옵션이면 `64`로
+종료합니다. plugin 검사와 그래프 검사는 SwiftPM이 컴파일하지 않는 DocC
+catalog(`*.docc` 디렉터리)의 Swift 파일과, `InnoDI-Migrate`도 건너뛰는 nested
+Git repository를 제외합니다.
+
+- `doctor.package-manifest.missing` (error) — root에 읽을 수 있는
+  `Package.swift`, `Tuist/Package.swift`, Tuist manifest(`Tuist.swift`,
+  `Workspace.swift`, `Project.swift`)가 없거나 그 파일이 UTF-8이 아닙니다.
+  Swift package나 Tuist workspace root에서 Doctor를 실행하세요.
+- `doctor.toolchain.minimum` (error) — `swift-tools-version` 줄이나 Tuist
+  `swiftVersion`·`SWIFT_VERSION` 값이 Swift 6.2보다 낮습니다. InnoDI를 도입하기
+  전에 의도적으로 올리세요.
+- `doctor.toolchain.unknown` (error) — 그 선언이 없거나 Doctor가 버전을 읽을 수
+  없습니다. `Package.swift`나 `Tuist.swift`에 Swift 6.2 이상을 선언하세요.
+- `doctor.analysis.empty-scope` (warning) — migration 검사가 root 아래에서 Swift
+  파일을 찾지 못했습니다. Doctor는 분석하지 않은 root를 healthy로 보지
+  않습니다. `--root`와 target source 경로를 확인하세요.
+- `doctor.plugin.missing` (warning) — `@DIContainer`나 `@DIContainerRole`
+  source를 가진 target이 리터럴 `plugins:` 배열에 `InnoDIDAGValidationPlugin`을
+  넣지 않았습니다. 경로는 그 target을 선언한 manifest이며, nested package 안의
+  컨테이너라면 그 package의 `Package.swift`입니다. 그 target에 plugin을
+  붙이세요.
+- `doctor.plugin.analysis-incomplete` (error) — Doctor가 컨테이너 source를 가진
+  target이나 그 target의 plugin 연결을 증명할 수 없습니다. 리터럴 target
+  `name:`·`path:`가 source를 덮지 않거나, 두 target이 똑같이 덮거나, `plugins:`
+  인자가 리터럴 배열이 아니거나, nested package의 `Package.swift`를 읽을 수
+  없거나, root가 Doctor가 target 매핑을 읽지 않는 Tuist workspace인 경우입니다.
+  남은 예제처럼 어떤 target도 선언하지 않은 디렉터리는 path를 계산하는 target과
+  똑같이 보입니다. source에 target을 선언하거나, 아무것도 빌드하지 않으면
+  지우세요. 그 밖에는 target의 plugin을 직접 확인하세요.
+- `doctor.graph.incomplete` (warning) — source를 읽을 수 없거나 두 선언이 한
+  컨테이너 identity를 공유하는 등의 이유로 Doctor가 검사하는 source의 provider
+  그래프를 만들지 못해서 `--apply`에 대해 `unchanged`를 주장하지 않습니다.
+  해당 target에 `InnoDI-DependencyGraph`를 실행하고 preflight 진단을
+  확인하세요.
+
+Doctor는 검사하는 source의 provider cycle에 `container.dependency-cycle`
+(error)을, 아래의 차단 `migrate.*` 진단은 각각 error로 보고합니다.
+
+`InnoDI-Migrate`는 차단 진단을 표준 오류에 `[<code>] <path>: <message>`로
+출력하고 `--report` JSON의 `diagnostics`에 남깁니다. 차단 진단이 있으면 첫
+쓰기 전에 멈춥니다. `--check`와 `--write`는 `2`로 종료하고, `--report`는 상태
+`blocked`를 보고하며 `2`로 종료합니다. 다음 두 코드는 작업을 막지 않고
+기록합니다.
+
+- `migrate.source-update` — 실행이 바꿀 파일(`--check`의 `MIGRATE` 줄, 이때
+  `1`로 종료)이나 바꾼 파일(`--write`의 `MIGRATED` 줄)입니다. `--report` JSON의
+  각 `changes` 항목의 `code`이기도 합니다. 변경을 검토한 뒤 `--write`를
+  실행하세요.
+- `migrate.preserved-source` — 도구가 다시 쓴 source 옆에
+  `.innodi-migrate-recovery-<name>-<UUID>`로 남긴 밀려난 파일을 알려 주는
+  `RECOVERY` 줄입니다. `InnoDI-Doctor --apply`도 같은 줄을 출력합니다. editor를
+  닫은 뒤 검토하고 더 필요 없는 사본만 지우세요.
+
+각 변경은 파일을 다시 쓴 규칙을 `rules:` 뒤에 나열하고, `--report` JSON은
+`changes[].rules`에 나열합니다.
+
+- `migrate.feature-root` — 4.3: `@DIFeatureRoot`가
+  `@SubContainer(featureRoot:)`로 옮겨집니다.
+- `migrate.concrete-argument` — 5.0: 제거된 `concrete:` 인자를 지웁니다.
+- `migrate.container-role` — 6.0: `@DIContainer(root:mainActor:)` 옵션과
+  `@DIComponent`·`@DIHierarchyRoot` marker가 `@DIContainerRole`이 됩니다.
+- `migrate.input-attribute` — 6.0: `@Provide(.input)`이 `@Input`이 됩니다.
+- `migrate.parent-key-path` — 7.0: 이름 있는 root를 쓴 parent key path가
+  `\Self.member`가 됩니다.
+- `migrate.swiftui-import` — 7.0: `InnoDISwiftUI`의 SwiftUI re-export에 기대던
+  파일이 SwiftUI를 직접 import합니다.
+
+다음 진단은 모든 쓰기를 막습니다.
+
+- `migrate.parse-error` — root 아래의 source가 올바른 Swift가 아닙니다. 고친 뒤
+  다시 실행하세요.
+- `migrate.output-parse-error` — 다시 쓴 결과가 올바른 Swift가 아니게 됩니다.
+  `InnoDI-Migrate`의 결함이므로 그 파일과 함께 보고하고 그 파일은 직접
+  변환하세요.
+- `migrate.unqualified-ownership-ambiguous` — module 한정자 없는 InnoDI 이름
+  attribute가 파일이 import하거나 root가 선언한 다른 module의 것일 수
+  있습니다. <doc:MigrationGuide>대로 module 한정자를 붙이거나, 그런 attribute를
+  선언하지 않는 module이면 `--trust-module <name>`을 넘기세요.
+- `migrate.rewrite-target-ambiguous` — 다시 쓴 결과가 `Input`,
+  `DIContainerRole`, `ContainerRole`을 써야 하는데, scan한 source나 import가 같은
+  이름의 다른 선언을 가집니다. `@InnoDI.Provide(.input)`이나
+  `@InnoDI.DIContainer`로 쓰거나 그 선언의 이름을 바꾸세요.
+- `migrate.legacy-form-unsupported` — attribute 목록의 `#if` 절 안이나 macro
+  인자처럼 rewrite가 닿지 않는 곳에 legacy 표기가 있습니다. 직접 변환하세요.
+- `migrate.input-argument-unsupported` — `@Provide(.input)`의 인자 목록에 주석이나
+  다른 인자가 있습니다. 직접 `@Input`으로 바꾸세요.
+- `migrate.concrete-argument-unsupported` — `concrete:` 인자가 주석 없는 `true`나
+  `false` 리터럴이 아닙니다. 직접 지우세요.
+- `migrate.concrete-placement-ambiguous` — 직접적인 `@DIContainer` member가 아닌
+  곳에 `@Provide(concrete:)`가 남아 있습니다. member로 옮기거나 인자를 직접
+  지우세요.
+- `migrate.feature-root-ambiguous` — 4.3 rewrite가 옮길 수 없는
+  `@DIFeatureRoot`가 남아 있습니다. 직접 `@SubContainer(featureRoot:)`로
+  옮기세요.
+- `migrate.parent-key-path-unsupported` — `@SubContainer`나
+  `@SubContainerFactory`의 parent key path에 주석, 중첩 구성 요소, member가 아닌
+  표기가 있습니다. 각각 `\Self.member`로 쓰세요.
+- `migrate.container-role-duplicate` — 한 컨테이너에 `@DIComponent`나
+  `@DIHierarchyRoot` marker가 두 개 있습니다. 중복을 지우세요.
+- `migrate.container-role-conflict` — 한 컨테이너가 component와 root로 동시에
+  표시됐습니다. 하나만 고르세요.
+- `migrate.container-option-comment` — legacy 컨테이너 옵션 안이나 rewrite가
+  지우는 marker에 주석이 있습니다. 그 선언은 직접 변환하세요.
+- `migrate.container-option-nonliteral` — `root:`나 `mainActor:`가 `true`나
+  `false` 리터럴이 아닙니다. 리터럴을 쓰거나 선언을 직접 변환하세요.
+- `migrate.swiftui-import-access-ambiguous` — 파일에 필요한 SwiftUI import의
+  access를 source만으로 고를 수 없습니다.
+  `--swiftui-import-access <internal|package|public>`을 넘기고, 이후의
+  `--check`와 `InnoDI-Doctor`에도 같은 선택을 넘기세요. <doc:MigrationGuide>를
+  참고하세요.
+
+쓰기를 시작한 뒤 실행 중 source가 바뀌거나 쓰기가 실패한 `--write`는 `Error:`
+한 줄을 출력하고 `2`로 종료합니다. 그 줄은 파일, 앞선 쓰기의 rollback 여부,
+남겨 둔 모든 recovery 파일을 알려 줍니다.
+
 ## 내부 진단
 
 - `internal.codegen-invariant` — 코드 생성기가 validation이 거부했어야

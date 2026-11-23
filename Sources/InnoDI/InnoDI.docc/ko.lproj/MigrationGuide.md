@@ -688,8 +688,10 @@ InnoDI 소유 선언이라면 `@InnoDI.DIContainer`와 `@InnoDI.Provide`, 또는
 전체를 module-qualified 형태로 바꾼 뒤 다시 실행하세요. Scanner는 `.build`,
 `.git`, `.swiftpm`, nested Git repository를 건너뜁니다. Nested repository도
 바꿔야 한다면 해당 repository를 별도 `--root`로 지정하세요. `InnoDI-Doctor`도
-plugin 검사에서 nested repository를 제외하고, 자체 `Package.swift`가 있는
-nested package의 컨테이너는 그 package의 manifest로 검사합니다.
+plugin 검사와 그래프 검사에서 nested repository를 제외하고, 자체 `Package.swift`가
+있는 nested package의 컨테이너는 그 package의 manifest로 검사합니다.
+<doc:DiagnosticsGuide>는 모든 `migrate.*`·`doctor.*` 코드와 대처 방법을
+나열합니다.
 
 공개된 underscored `DIEnvironmentBridging` witness는 5.0에서 breaking rename이
 적용됩니다. `_innodiEnvironmentBridgeModifier()`를

@@ -712,9 +712,10 @@ module-qualify the complete macro pair: `@InnoDI.DIContainer` with `@InnoDI.Prov
 `@InnoDI.SubContainer` with `@InnoDISwiftUI.DIFeatureRoot`, before rerunning.
 The scanner skips `.build`, `.git`, `.swiftpm`, and nested Git repositories;
 pass a nested repository as its own `--root` when it must be migrated too.
-`InnoDI-Doctor` leaves nested repositories out of its plugin check as well,
-and checks a container in a nested package, a directory with its own
-`Package.swift`, against that package's manifest.
+`InnoDI-Doctor` leaves nested repositories out of its plugin and graph checks
+as well, and checks a container in a nested package, a directory with its own
+`Package.swift`, against that package's manifest. <doc:DiagnosticsGuide> lists
+every `migrate.*` and `doctor.*` code with what to do about it.
 
 The public underscored `DIEnvironmentBridging` witness is a breaking rename in
 5.0: `_innodiEnvironmentBridgeModifier()` becomes

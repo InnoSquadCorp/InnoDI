@@ -706,6 +706,138 @@ storage layout.
   `#PreviewWithContainer` body closure did not declare the container
   parameter that the macro passes into the body.
 
+## Doctor and migration tool diagnostics
+
+`InnoDI-Doctor` and `InnoDI-Migrate` print these codes without the `InnoDI.`
+prefix. Doctor prints each one as `[ERROR]` or `[WARNING]` followed by the
+code and a path, and its schema-v3 JSON report lists it under
+`diagnostics[].id`. Doctor exits `0` for a healthy report; `1` when it reports
+a diagnostic, a migration change still pending after any `--apply`, or a failed
+or unverified build; `2` when it cannot inspect the root at all, such as for a
+Swift source link, which the error names; and `64` for invalid options. Its
+plugin and graph checks leave out the Swift files of a DocC catalog (a `*.docc`
+directory), which SwiftPM does not compile, and nested Git repositories, which
+`InnoDI-Migrate` also skips.
+
+- `doctor.package-manifest.missing` (error) — the root has no readable
+  `Package.swift`, `Tuist/Package.swift`, or Tuist manifest (`Tuist.swift`,
+  `Workspace.swift`, or `Project.swift`), or that file is not UTF-8. Run Doctor
+  at a Swift package or Tuist workspace root.
+- `doctor.toolchain.minimum` (error) — the `swift-tools-version` line, or a
+  Tuist `swiftVersion` or `SWIFT_VERSION` value, is below Swift 6.2. Raise it
+  deliberately before adopting InnoDI.
+- `doctor.toolchain.unknown` (error) — that declaration is missing, or Doctor
+  cannot read a version from it. Declare Swift 6.2 or newer in `Package.swift`
+  or `Tuist.swift`.
+- `doctor.analysis.empty-scope` (warning) — the migration check found no Swift
+  file under the root, and Doctor does not call an unanalyzed root healthy.
+  Check `--root` and the target source paths.
+- `doctor.plugin.missing` (warning) — a target that owns a `@DIContainer` or
+  `@DIContainerRole` source does not list `InnoDIDAGValidationPlugin` in its
+  literal `plugins:` array. The path is the manifest that declares the target:
+  a nested package's own `Package.swift` for a container inside it. Attach the
+  plugin to that target.
+- `doctor.plugin.analysis-incomplete` (error) — Doctor cannot prove which
+  target owns a container source or whether that target attaches the plugin.
+  No literal target `name:` or `path:` covers the source, two targets cover it
+  equally, a `plugins:` argument is not a literal array, a nested package's
+  `Package.swift` cannot be read, or the root is a Tuist workspace, whose
+  target mapping Doctor does not read. A directory that no target declares,
+  such as a leftover example, looks the same as a target whose path is
+  computed. Declare a target for the source or remove it when nothing builds
+  it; otherwise check that target's plugin by hand.
+- `doctor.graph.incomplete` (warning) — Doctor could not build the provider
+  graph of the sources it checks, for example because a source cannot be read
+  or two declarations share one container identity, so it makes no
+  `unchanged` claim about `--apply`. Run `InnoDI-DependencyGraph` for the
+  target and review its preflight diagnostics.
+
+Doctor also reports `container.dependency-cycle` (error) for a provider cycle
+in the sources it checks, and each blocking `migrate.*` diagnostic below as an
+error.
+
+`InnoDI-Migrate` prints a blocking diagnostic as `[<code>] <path>: <message>`
+on standard error and lists it under `diagnostics` in the `--report` JSON. A
+blocking diagnostic stops the run before its first write: `--check` and
+`--write` exit `2`, and `--report` reports the status `blocked` and exits `2`.
+Two codes record work instead of blocking it:
+
+- `migrate.source-update` — a file the run would change (a `MIGRATE` line from
+  `--check`, which then exits `1`) or changed (a `MIGRATED` line from
+  `--write`); it is also the `code` of each `changes` entry in the `--report`
+  JSON. Review the change, then run `--write`.
+- `migrate.preserved-source` — a `RECOVERY` line naming the displaced file the
+  tool keeps beside a rewritten source as
+  `.innodi-migrate-recovery-<name>-<UUID>`; `InnoDI-Doctor --apply` prints the
+  same line. Review it after closing editors, then remove the copies you no
+  longer need.
+
+Each change lists the rules that rewrote the file after `rules:`, and the
+`--report` JSON lists them under `changes[].rules`:
+
+- `migrate.feature-root` — 4.3: `@DIFeatureRoot` moves into
+  `@SubContainer(featureRoot:)`.
+- `migrate.concrete-argument` — 5.0: the removed `concrete:` argument is
+  dropped.
+- `migrate.container-role` — 6.0: `@DIContainer(root:mainActor:)` options and
+  the `@DIComponent` and `@DIHierarchyRoot` markers become `@DIContainerRole`.
+- `migrate.input-attribute` — 6.0: `@Provide(.input)` becomes `@Input`.
+- `migrate.parent-key-path` — 7.0: a parent key path with a named root becomes
+  `\Self.member`.
+- `migrate.swiftui-import` — 7.0: a file that relied on the `InnoDISwiftUI`
+  re-export of SwiftUI imports SwiftUI itself.
+
+These diagnostics block every write:
+
+- `migrate.parse-error` — a source under the root is not valid Swift. Fix it
+  before rerunning.
+- `migrate.output-parse-error` — a rewrite would produce invalid Swift. This is
+  an `InnoDI-Migrate` defect; report it with the file and migrate that file by
+  hand.
+- `migrate.unqualified-ownership-ambiguous` — an unqualified InnoDI-named
+  attribute could belong to another module that the file imports or the root
+  declares. Module-qualify it as <doc:MigrationGuide> describes, or pass
+  `--trust-module <name>` for a module that declares no such attribute.
+- `migrate.rewrite-target-ambiguous` — the rewrite would spell `Input`,
+  `DIContainerRole`, or `ContainerRole`, but the scanned sources or an import
+  declare another declaration with that name. Write `@InnoDI.Provide(.input)`
+  or `@InnoDI.DIContainer`, or rename that declaration.
+- `migrate.legacy-form-unsupported` — a legacy spelling sits where the rewrite
+  cannot reach it, such as inside an `#if` clause of an attribute list or in a
+  macro argument. Migrate it by hand.
+- `migrate.input-argument-unsupported` — the argument list of
+  `@Provide(.input)` has a comment or another argument. Rewrite it to `@Input`
+  by hand.
+- `migrate.concrete-argument-unsupported` — a `concrete:` argument is not a
+  comment-free `true` or `false` literal. Remove it by hand.
+- `migrate.concrete-placement-ambiguous` — a `@Provide(concrete:)` remains
+  that is not on a direct `@DIContainer` member. Move it to one, or remove the
+  argument by hand.
+- `migrate.feature-root-ambiguous` — a `@DIFeatureRoot` remains that the 4.3
+  rewrite cannot move. Move it into `@SubContainer(featureRoot:)` by hand.
+- `migrate.parent-key-path-unsupported` — a parent key path in `@SubContainer`
+  or `@SubContainerFactory` has a comment, a nested component, or a
+  non-member spelling. Spell each one as `\Self.member`.
+- `migrate.container-role-duplicate` — one container carries two `@DIComponent`
+  or two `@DIHierarchyRoot` markers. Remove the duplicate.
+- `migrate.container-role-conflict` — one container is marked as both a
+  component and a root. Choose one role.
+- `migrate.container-option-comment` — a comment sits inside the legacy
+  container options or on a marker the rewrite removes. Migrate that
+  declaration by hand.
+- `migrate.container-option-nonliteral` — `root:` or `mainActor:` is not a
+  `true` or `false` literal. Use a literal, or migrate the declaration by hand.
+- `migrate.swiftui-import-access-ambiguous` — the access of the SwiftUI import
+  a file needs cannot be chosen from source alone. Pass
+  `--swiftui-import-access <internal|package|public>`, and give the same
+  choice to the later `--check` and to `InnoDI-Doctor`; see
+  <doc:MigrationGuide>.
+
+A `--write` that fails after it starts writing, because a source changed during
+the run or a write failed, prints one `Error:` line and exits `2`. The line
+names the file, says whether earlier writes were rolled back, and lists every
+retained recovery file.
+
 ## Internal diagnostics
 
 - `internal.codegen-invariant` — the code generator encountered a case

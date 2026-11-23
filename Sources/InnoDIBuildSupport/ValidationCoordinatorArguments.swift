@@ -162,3 +162,19 @@ package func parseValidationCoordinatorArguments(
         xcodeSourceKind: xcodeSourceKind
     )
 }
+
+/// The text `InnoDI-DAGValidationCoordinator` prints after `Error:` when a
+/// run stops before producing a validation result. It is the error's
+/// description, as the graph CLI prints it, rather than the raw value
+/// (`unknownOption("--x")`). A Foundation error describes itself; a Swift
+/// error without a description keeps its value so the detail is not lost.
+package func validationCoordinatorFailureDescription(_ error: any Error) -> String {
+    if let description = (error as? any LocalizedError)?.errorDescription {
+        return description
+    }
+    let domain = (error as NSError).domain
+    if domain == NSCocoaErrorDomain || domain == NSPOSIXErrorDomain {
+        return error.localizedDescription
+    }
+    return String(describing: error)
+}

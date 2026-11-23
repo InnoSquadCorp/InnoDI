@@ -123,7 +123,11 @@ Current development train: `7.1.0` (unreleased)
   read from another line. A directory link to an in-root directory that both
   tools scan anyway, such as a framework's `Versions/Current` or this
   repository's product-test links, no longer stops `InnoDI-Doctor` and
-  `InnoDI-Migrate` with exit 2.
+  `InnoDI-Migrate` with exit 2. Doctor's provider-graph check now judges the
+  sources its plugin check judges: a cycle inside a nested Git repository or in
+  a DocC catalog's Swift files, which SwiftPM does not compile, is no longer
+  reported as `container.dependency-cycle`, and a container in a DocC catalog no
+  longer yields `doctor.plugin.missing`.
 - Make the SwiftUI surface agree with its documentation. A hosted feature root
   on a `.shared` child presents the parent's child through
   `<name>RootView(identity:)` without a close hook, and its 7.0
@@ -141,8 +145,11 @@ Current development train: `7.1.0` (unreleased)
   is described as the internal target it is, the `Lazy` and `Provider` alias
   warnings and the Xcode plugin outputs describe current behavior, the
   `DiagnosticsGuide` lists the build plugin's assisted-factory, hierarchy,
-  graph and deferred-alias codes, and the Korean README and DocC mirrors regain
-  statements they had dropped.
+  graph and deferred-alias codes and every `doctor.*` and `migrate.*` code that
+  `InnoDI-Doctor` and `InnoDI-Migrate` print, and the Korean README and DocC
+  mirrors regain statements they had dropped. The README's example list points
+  at `Examples/SampleApp` instead of `Sources/InnoDIExamples/main.swift`, a
+  source that no target had built since 1.1.0 and that is now removed.
 
 ### Breaking and Behavior Changes
 
@@ -349,8 +356,10 @@ file-scope alias in that target, so a reference that previously failed now
 yields its edge; a plain `import` in another file still does not count.
 `--root ""` and other empty option values now fail argument parsing (exit 1,
 or 2 for `InnoDI-DeferredAliasScan`) instead of analyzing the current
-directory. `InnoDI-DeferredAliasScan` prints error descriptions instead of raw
-error values. Mermaid output escapes `"` and `|` in labels as `#quot;` and
+directory. `InnoDI-DeferredAliasScan` and the build plugin's
+`InnoDI-DAGValidationCoordinator` print error descriptions instead of raw
+error values, such as `Unknown option --x.` for `unknownOption("--x")`; the
+coordinator still exits 1. Mermaid output escapes `"` and `|` in labels as `#quot;` and
 `#124;`, which Mermaid accepts; only path-derived labels of containers that
 share a display name could contain them.
 
@@ -364,7 +373,15 @@ recheck with the same choice. Both tools skip a directory link whose
 destination is a directory inside the root that they scan; each source behind
 it is planned and written through its real path. A `.swift` link, and a
 directory link that resolves outside the root, into `.build`, `.git`, or
-`.swiftpm`, or into a nested Git repository, still blocks with exit 2.
+`.swiftpm`, or into a nested Git repository, still blocks with exit 2, whether
+the link's destination is inside the root, outside it, or missing; the error
+names the link. Doctor leaves the Swift files of a DocC catalog (`*.docc`)
+out of its plugin and provider-graph checks, and nested Git repositories out
+of its provider-graph check as well as its plugin check, so neither yields
+`doctor.plugin.missing` or `container.dependency-cycle`; a nested package
+without its own repository is still checked. A `--write` that fails before its
+first write now says `No earlier file was written.` instead of claiming a rollback
+and listing an empty set of recovery files.
 `InnoDI-Migrate` reports a missing or non-directory `--root` as
 `Migration root is not a readable directory` in every mode instead of
 `Could not anchor the migration root`. `InnoDI-Doctor` now rejects
@@ -590,7 +607,21 @@ swift package show-dependencies
   나옵니다. nested package의 컨테이너는 그 package의 `Package.swift`로 검사하고
   nested Git repository는 건너뛰며, `path: "."` target과 CRLF manifest도 정상으로
   읽습니다. framework의 `Versions/Current`처럼 두 도구가 이미 scan하는 root 안
-  디렉터리를 가리키는 link는 더 이상 exit 2로 중단시키지 않습니다.
+  디렉터리를 가리키는 link는 더 이상 exit 2로 중단시키지 않습니다. Doctor의
+  provider 그래프 검사는 plugin 검사와 같은 source를 판정하므로, nested Git
+  repository나 SwiftPM이 컴파일하지 않는 DocC catalog(`*.docc`)의 Swift 파일에 있는
+  cycle은 더 이상 `container.dependency-cycle`로 보고되지 않고, DocC catalog 안의
+  컨테이너는 `doctor.plugin.missing`을 내지 않습니다. 자체 repository가 없는
+  nested package는 계속 검사합니다. `.swift` link는 대상이 root 안이든 밖이든
+  없든 계속 exit 2로 멈추고 오류가 그 link를 알려 줍니다.
+- `DiagnosticsGuide`가 `InnoDI-Doctor`와 `InnoDI-Migrate`가 출력하는 모든
+  `doctor.*`·`migrate.*` 코드와 대처 방법을 나열합니다. 첫 쓰기 전에 실패한
+  `--write`는 rollback과 빈 recovery 파일 목록 대신 `No earlier file was written.`을
+  출력합니다. build plugin의 `InnoDI-DAGValidationCoordinator`는
+  `unknownOption("--x")` 같은 원시 값 대신 `Unknown option --x.` 같은 오류 설명을
+  출력하며 계속 exit 1로 종료합니다. README 예제 목록은 1.1.0 이후 어떤 target도
+  빌드하지 않아 이번에 지운 `Sources/InnoDIExamples/main.swift` 대신
+  `Examples/SampleApp`을 가리킵니다.
 - `InnoDI-Doctor`는 이제 `-x`처럼 대시 하나로 시작하는 옵션, 위치 인자, 값이 없는 옵션,
   `--trust-module` 외의 반복 옵션을 exit 64로 거부합니다. 이전에는 무시하고 진단을
   실행했으므로, 그런 인자를 넘기던 script는 인자를 지우거나 지원하는 옵션으로

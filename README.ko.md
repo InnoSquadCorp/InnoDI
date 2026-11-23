@@ -843,7 +843,9 @@ Swift package에서는 literal target source root와 plugin 배열을 parse하�
 문자열, 다른 target의 plugin이 누락을 가릴 수 없습니다. literal `path: "."`
 target은 package root의 source를 소유합니다. 자체 `Package.swift`가 있는 nested
 package의 컨테이너는 그 package의 manifest로 검사하고, nested Git repository는
-`InnoDI-Migrate`처럼 건너뜁니다. Dynamic manifest와 Tuist
+`InnoDI-Migrate`처럼 건너뜁니다. SwiftPM이 컴파일하지 않는 DocC catalog(`*.docc`)의
+Swift 파일은 target source가 아닙니다. plugin 검사와 `container.dependency-cycle`을
+보고하는 provider 그래프 검사는 같은 source를 판정합니다. Dynamic manifest와 Tuist
 target mapping은 healthy가 아니라 분석 불완전으로 남깁니다. migration 검사가 자기
 모듈 때문에 `migrate.unqualified-ownership-ambiguous`를 보고하면
 `InnoDI-Migrate`에 주는 `--trust-module <name>` 옵션을 그대로 넘기고,
@@ -925,7 +927,7 @@ Codex/Claude Code 단독 설치, 관리 원칙, 현재 평가 범위는
 - [Examples/README.md](Examples/README.md)
 - [Examples/SwiftUIExample](Examples/SwiftUIExample)
 - [Examples/PreviewInjectionExample](Examples/PreviewInjectionExample)
-- [Sources/InnoDIExamples/main.swift](Sources/InnoDIExamples/main.swift)
+- [Examples/SampleApp](Examples/SampleApp)
 - [InnoSample](https://github.com/InnoSquadCorp/InnoSample): InnoDI를 InnoFlow,
   InnoNetwork, InnoRouter와 함께 쓰는 멀티 모듈 Tuist 앱
 

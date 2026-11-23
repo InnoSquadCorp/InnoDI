@@ -354,7 +354,18 @@ private struct DoctorGraphFingerprint {
 }
 
 private func graphFingerprint(root: URL) throws -> DoctorGraphFingerprint {
-    let snapshot = try loadWorkspaceSourceSnapshot(rootPath: root.path)
+    let loaded = try loadWorkspaceSourceSnapshot(rootPath: root.path)
+    // Judge the graph on the sources the plugin check judges: a DocC
+    // catalog's Swift files are never compiled, and a nested Git repository
+    // is validated as its own root, as `InnoDI-Migrate` treats it.
+    var scope = DoctorSourceScope(root: loaded.rootURL)
+    let snapshot = WorkspaceSourceSnapshot(
+        rootPath: loaded.rootPath,
+        rootURL: loaded.rootURL,
+        files: loaded.files.filter { scope.contains(relativePath: $0.relativePath) },
+        externalSourceLinks: loaded.externalSourceLinks,
+        danglingSourceLinks: loaded.danglingSourceLinks
+    )
     let graph = collectDependencyGraph(snapshot: snapshot, validateDAG: false)
     guard graph.preflightFailure == nil else {
         throw CocoaError(.coderInvalidValue)
@@ -453,6 +464,51 @@ private func declaredSwiftVersion(
     return nil
 }
 
+/// The sources Doctor's plugin and graph checks judge below a root: every
+/// Swift file except those inside a DocC catalog (a `*.docc` directory, whose
+/// Swift files SwiftPM never compiles) and those inside a nested Git
+/// repository (a directory below the root holding a `.git` directory or
+/// submodule file), which `InnoDI-Migrate` also leaves to its own `--root`.
+private struct DoctorSourceScope {
+    let root: URL
+    private var repositoryBoundaries: [String: Bool] = [:]
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    static func isDocumentationCatalog(_ name: some StringProtocol) -> Bool {
+        name.count > ".docc".count && name.hasSuffix(".docc")
+    }
+
+    /// Whether a root-relative source path lies in the judged scope.
+    mutating func contains(relativePath: String) -> Bool {
+        var directory = ""
+        for component in relativePath.split(separator: "/").dropLast() {
+            if Self.isDocumentationCatalog(component) {
+                return false
+            }
+            directory = directory.isEmpty ? String(component) : "\(directory)/\(component)"
+            if isRepositoryBoundary(directory) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private mutating func isRepositoryBoundary(_ directory: String) -> Bool {
+        if let known = repositoryBoundaries[directory] {
+            return known
+        }
+        let boundary = FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(directory)
+                .appendingPathComponent(".git").path
+        )
+        repositoryBoundaries[directory] = boundary
+        return boundary
+    }
+}
+
 private struct DoctorSourceScan {
     var sources: [URL] = []
     /// Directories below the root that declare their own `Package.swift`,
@@ -463,7 +519,9 @@ private struct DoctorSourceScan {
 /// Lists the Swift sources the plugin check maps to targets. Like
 /// `InnoDI-Migrate`, it does not enter a nested Git repository (a directory
 /// holding a `.git` directory or submodule file); a nested package without
-/// one is recorded so its sources are judged against its own manifest.
+/// one is recorded so its sources are judged against its own manifest. It
+/// does not enter a DocC catalog either, because SwiftPM does not compile the
+/// Swift files a catalog holds for its tutorials and snippets.
 private func doctorSourceScan(root: URL) throws -> DoctorSourceScan {
     guard let enumerator = FileManager.default.enumerator(
         at: root,
@@ -479,7 +537,8 @@ private func doctorSourceScan(root: URL) throws -> DoctorSourceScan {
         }
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         if values?.isDirectory == true, values?.isSymbolicLink != true {
-            if fileManager.fileExists(atPath: url.appendingPathComponent(".git").path) {
+            if DoctorSourceScope.isDocumentationCatalog(url.lastPathComponent)
+                || fileManager.fileExists(atPath: url.appendingPathComponent(".git").path) {
                 enumerator.skipDescendants()
             } else if fileManager.fileExists(atPath: url.appendingPathComponent("Package.swift").path),
                       let relative = rootRelativePath(of: url, under: root) {

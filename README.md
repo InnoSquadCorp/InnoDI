@@ -874,7 +874,10 @@ plugin arrays, so a comment, string, or another target's plugin cannot hide a
 missing attachment. A literal `path: "."` target owns the sources at the
 package root. A container in a nested package, a directory with its own
 `Package.swift`, is checked against that package's manifest, and nested Git
-repositories are skipped as `InnoDI-Migrate` skips them. Dynamic manifests and
+repositories are skipped as `InnoDI-Migrate` skips them. Swift files in a DocC
+catalog (`*.docc`), which SwiftPM does not compile, are not target sources. The
+plugin check and the provider-graph check, which reports
+`container.dependency-cycle`, judge the same sources. Dynamic manifests and
 Tuist target mappings remain explicitly incomplete instead of being reported
 healthy. Pass the same `--trust-module <name>` options you give
 `InnoDI-Migrate` when the migration check reports
@@ -962,7 +965,7 @@ install the skill in an AI tool.
 - [Examples/README.md](Examples/README.md)
 - [Examples/SwiftUIExample](Examples/SwiftUIExample)
 - [Examples/PreviewInjectionExample](Examples/PreviewInjectionExample)
-- [Sources/InnoDIExamples/main.swift](Sources/InnoDIExamples/main.swift)
+- [Examples/SampleApp](Examples/SampleApp)
 - [InnoSample](https://github.com/InnoSquadCorp/InnoSample): a multi-module
   Tuist app that combines InnoDI with InnoFlow, InnoNetwork, and InnoRouter
 
