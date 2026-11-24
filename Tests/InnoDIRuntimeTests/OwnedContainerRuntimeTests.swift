@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import InnoDI
+import os
 import Testing
 
 private actor OwnedProbe {
@@ -71,6 +72,42 @@ private final class OwnedFactoryEntryGate: DITraceSink, Sendable {
     }
 }
 
+/// Test-only scheduling barrier. It holds the first construction of `member`
+/// that ends in cancellation at that terminal trace event, which the generated
+/// operation records just before it returns, so the member's scope stays
+/// running. Production trace sinks must not block. Every wait is bounded.
+private final class OwnedCancellationEventGate: DITraceSink, Sendable {
+    let suffix: String
+    let armed = OSAllocatedUnfairLock(initialState: true)
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+
+    init(member: String) {
+        suffix = ".\(member)"
+    }
+
+    func record(_ event: DITraceEvent) {
+        guard event.kind == .cancel,
+              event.providerID.hasSuffix(suffix),
+              armed.withLock({ armed in
+                  defer { armed = false }
+                  return armed
+              }) else {
+            return
+        }
+        entered.signal()
+        #expect(release.wait(timeout: .now() + 10) == .success)
+    }
+
+    func waitForEntry() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { [entered] in
+                continuation.resume(returning: entered.wait(timeout: .now() + 10) == .success)
+            }
+        }
+    }
+}
+
 @DIContainer(generateOwned: true)
 fileprivate struct OwnedEagerContainer {
     @Input var probe: OwnedProbe
@@ -99,6 +136,15 @@ fileprivate struct OwnedChainContainer {
     var dependency: Int
     @Provide(.shared, initialization: .onDemand, asyncFactory: { (dependency: Int) async throws in dependency + 1 })
     var service: Int
+}
+
+@DIContainer(generateOwned: true)
+fileprivate struct OwnedCancelChainContainer {
+    @Input var probe: OwnedProbe
+    @Provide(.shared, asyncFactory: { (probe: OwnedProbe) async in await probe.begin() })
+    var dependency: Int
+    @Provide(.shared, asyncFactory: { (dependency: Int) async in dependency + 1 })
+    var dependant: Int
 }
 
 private final class OwnedLocalValue {}
@@ -259,6 +305,88 @@ struct OwnedContainerRuntimeTests {
         let report = try await owner.retry(.service)
         #expect(report.isReady)
         #expect(try await owner.container.service == 2)
+        await owner.close()
+    }
+
+    @Test("Retry right after cancel rejects a dependant still unwinding from the cancelled provider")
+    func retryAfterCancelRejectsRunningDependant() async throws {
+        let probe = OwnedProbe()
+        let gate = OwnedCancellationEventGate(member: "dependant")
+        defer { gate.release.signal() }
+        let owner = try await OwnedCancelChainContainer.makeOwned(
+            probe: probe, _innoDITrace: DITraceContext(sink: gate)
+        )
+        await probe.waitForStart()
+        await owner.cancel(.dependency)
+        #expect(await owner.status(.dependency)
+            == DIAsyncProviderStatus(providerID: "dependency", generation: 0, state: .cancelled))
+
+        // The dependant's construction has observed the cancelled read and is
+        // held before it returns, so the dependant has not settled yet.
+        #expect(await gate.waitForEntry())
+        #expect(await owner.status(.dependant)
+            == DIAsyncProviderStatus(providerID: "dependant", generation: 0, state: .running))
+        await #expect(throws: DIAsyncPreparationPlanError.retryWhileRunning(providerID: "dependant")) {
+            _ = try await owner.retry(.dependant)
+        }
+        #expect(await owner.status(.dependency)
+            == DIAsyncProviderStatus(providerID: "dependency", generation: 0, state: .cancelled))
+        #expect(await owner.status(.dependant).generation == 0)
+
+        // A read of the dependant ends once it has settled as cancelled.
+        gate.release.signal()
+        await #expect(throws: CancellationError.self) { _ = try await owner.container.dependant }
+        #expect(await owner.status(.dependant).state == .cancelled)
+
+        await probe.finish()
+        let report = try await owner.retry(.dependant)
+        #expect(report.isReady)
+        #expect(try await owner.container.dependant == 3)
+        await owner.close()
+    }
+
+    @Test("Selecting the dependant in the same cancel call lets retry succeed")
+    func cancellingDependantWithItsDependencyAllowsRetry() async throws {
+        let probe = OwnedProbe()
+        let owner = try await OwnedCancelChainContainer.makeOwned(probe: probe)
+        await probe.waitForStart()
+        await owner.cancel(.dependency, .dependant)
+        #expect(await owner.status(.dependency).state == .cancelled)
+        #expect(await owner.status(.dependant).state == .cancelled)
+
+        await probe.finish()
+        let report = try await owner.retry(.dependant)
+        #expect(report.isReady)
+        #expect(report.entries.map(\.status.generation) == [1, 1])
+        #expect(try await owner.container.dependant == 3)
+        await owner.close()
+    }
+
+    @Test("Each owned construction, including a retried one, traces its own span")
+    func retryTracesANewConstruction() async throws {
+        let buffer = DIBoundedTraceBuffer(capacity: 32)
+        let owner = try await OwnedRetryContainer.makeOwned(
+            attempts: OwnedAttempts(),
+            _innoDITrace: DITraceContext(
+                sink: buffer,
+                targetIDsByModule: ["InnoDIRuntimeTests": "Tests"],
+                generation: 4
+            )
+        )
+        #expect(try await !owner.prepare(.service).isReady)
+        #expect(try await owner.retry(.service).isReady)
+        #expect(try await owner.container.service == 2)
+
+        let events = buffer.snapshot().events
+        #expect(events.allSatisfy { $0.providerID == "Tests::OwnedRetryContainer.service" })
+        #expect(events.allSatisfy { $0.generation == 4 })
+        #expect(Set(events.map(\.ownerID)).count == 1)
+        #expect(events.map(\.kind) == [.start, .failure, .start, .success, .cacheHit])
+        let instances = events.map(\.instanceID)
+        #expect(instances[0] == instances[1])
+        #expect(instances[2] == instances[3])
+        #expect(instances[3] == instances[4])
+        #expect(instances[0] != instances[2])
         await owner.close()
     }
 

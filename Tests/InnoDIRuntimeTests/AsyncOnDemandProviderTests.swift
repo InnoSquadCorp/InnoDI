@@ -52,6 +52,21 @@ struct FailingAsyncOnDemandContainer {
 }
 
 @DIContainer
+struct CancellingAsyncOnDemandContainer {
+    @Input var counter: AsyncOnDemandAttemptCounter
+
+    @Provide(
+        .shared,
+        initialization: .onDemand,
+        asyncFactory: { (counter: AsyncOnDemandAttemptCounter) async throws -> AsyncOnDemandResource in
+            await counter.record()
+            throw CancellationError()
+        }
+    )
+    var resource: AsyncOnDemandResource
+}
+
+@DIContainer
 struct AsyncOnDemandParent {
     @Input var probe: EagerAsyncProbe
 
@@ -347,6 +362,53 @@ struct AsyncOnDemandProviderTests {
         let events = buffer.snapshot().events
         #expect(events.map(\.kind) == [.start, .waitStart, .success, .waitEnd, .cacheHit, .cacheHit])
         #expect(Set(events.map(\.instanceID)).count == 1)
+    }
+
+    @Test("Tracing records one start and one failure, and nothing for the cached failure")
+    func tracingRecordsFailureOnce() async {
+        let counter = AsyncOnDemandAttemptCounter()
+        let buffer = DIBoundedTraceBuffer(capacity: 16)
+        let container = FailingAsyncOnDemandContainer(
+            counter: counter,
+            _innoDITrace: DITraceContext(
+                sink: buffer,
+                targetIDsByModule: ["InnoDIRuntimeTests": "Tests"],
+                generation: 3
+            )
+        )
+
+        await #expect(throws: AsyncOnDemandFailure()) { try await container.resource }
+        await #expect(throws: AsyncOnDemandFailure()) { try await container.resource }
+
+        let events = buffer.snapshot().events
+        #expect(events.map(\.kind) == [.start, .failure])
+        #expect(Set(events.map(\.instanceID)).count == 1)
+        #expect(Set(events.map(\.ownerID)).count == 1)
+        #expect(events.allSatisfy {
+            $0.providerID == "Tests::FailingAsyncOnDemandContainer.resource"
+                && $0.generation == 3
+                && $0.origin == .factory
+        })
+        #expect(await counter.attempts == 1)
+    }
+
+    @Test("Tracing records a factory-thrown cancellation once, and nothing for later reads")
+    func tracingRecordsFactoryCancellationOnce() async {
+        let counter = AsyncOnDemandAttemptCounter()
+        let buffer = DIBoundedTraceBuffer(capacity: 16)
+        let container = CancellingAsyncOnDemandContainer(
+            counter: counter,
+            _innoDITrace: DITraceContext(sink: buffer, targetIDsByModule: ["InnoDIRuntimeTests": "Tests"])
+        )
+
+        await #expect(throws: CancellationError.self) { try await container.resource }
+        await #expect(throws: CancellationError.self) { try await container.resource }
+
+        let events = buffer.snapshot().events
+        #expect(events.map(\.kind) == [.start, .cancel])
+        #expect(Set(events.map(\.instanceID)).count == 1)
+        #expect(events.allSatisfy { $0.providerID == "Tests::CancellingAsyncOnDemandContainer.resource" })
+        #expect(await counter.attempts == 1)
     }
 
     @Test("Closing releases a constructed or overridden value")

@@ -120,11 +120,25 @@ effect 계약은 바뀌지 않으며, dependency argument를 먼저 읽은 뒤 �
 - `await owner.cancel(.service)`는 각 scope의 개별 취소 시점에 실행 중인 선택
   scope만 취소합니다. Idle, ready, failed, cancelled, closed 상태는 바뀌지
   않습니다. Admission을 일시 중지하거나 의존성으로 취소를 전파하지 않으며,
-  여러 선택을 하나의 원자적 transaction으로 처리하지 않습니다
+  여러 선택을 하나의 원자적 transaction으로 처리하지 않습니다. `cancel`이
+  반환되면 실행 중이던 선택 scope는 모두 `cancelled`이고, 그사이 `close()`가
+  시작됐다면 `closed`입니다
 - 취소된 scope는 factory를 유지합니다. `try await owner.retry(.service)`는 기존
   preparation plan의 명시적 실패/취소 subgraph 재시도와 generation 규칙을
   사용합니다. 이전 generation의 늦은 결과는 현재 값을 덮어쓸 수 없습니다.
   취소된 scope는 명시적으로 재시도하기 전까지 읽기가 계속 실패합니다
+- `cancel`은 취소된 provider를 기다리며 생성 중인 provider를 취소하지도, 기다리지도
+  않습니다. 그 dependant가 취소된 provider를 읽으면 `CancellationError`가 발생하고,
+  dependant는 자신의 생성이 반환될 때 `cancelled`가 됩니다. 이 시점은 `cancel`이 반환된 뒤일 수
+  있습니다. 그때까지 dependant는 `running`입니다. `prepare`는 그것을 `running`
+  상태의 `blocked`로 보고하고, 영향 범위에 그것이 포함된 `retry`는 그 dependant를
+  지목하는 ``DIAsyncPreparationPlanError/retryWhileRunning(providerID:)``를 던지며
+  아무것도 바꾸지 않습니다. 따라서 `cancel` 직후의 `retry`는 취소된 provider와
+  선택된 dependant를 초기화하고 새 준비 report를 반환하거나, 그 오류를 던질 수
+  있습니다. 결과를 확정하려면 실행 중인 dependant를
+  `await owner.cancel(.dependency, .service)`처럼 같은 호출에서 함께 선택하거나,
+  실행 중인 각 dependant의 읽기가 정리된 뒤 `CancellationError`를 던질 때까지
+  기다린 다음 `retry`를 호출하세요
 - `await owner.close()`는 공유 admission gate를 닫고 async scope를 graph의
   역순으로 닫습니다. 동시 close 호출은 진행 중인 lifecycle 정리를 포함해 같은
   완료를 기다립니다. Barrier 이전에 허용된 읽기는 scope 내부 경합에서 성공할

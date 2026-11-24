@@ -150,6 +150,10 @@ Current development train: `7.1.0` (unreleased)
   mirrors regain statements they had dropped. The README's example list points
   at `Examples/SampleApp` instead of `Sources/InnoDIExamples/main.swift`, a
   source that no target had built since 1.1.0 and that is now removed.
+  `OwnedContainers` and `AsyncPreparation` now state that `cancel` neither
+  cancels nor waits for a provider still awaiting the cancelled one, that a
+  `retry` right after `cancel` can therefore throw `retryWhileRunning` naming
+  that dependant, and how to sequence the two calls.
 
 ### Breaking and Behavior Changes
 
@@ -445,6 +449,11 @@ such as `typealias SessionActor = Session`. A check that matched the
 `mock.unsupported-member` text of a `#if` block or a multi-line member needs
 the one-line name.
 
+An owned-container caller that cancels a provider and immediately retries a
+provider that depends on it can see `retryWhileRunning` for that dependant,
+which has not settled yet. Select the dependant in the same `cancel` call, or
+await its read, before calling `retry`.
+
 A script that passed `--root ""` to mean the current directory must pass `.`.
 Review new `InnoDI-DeferredAliasScan` findings and spell `Lazy<T>` or
 `Provider<T>` directly at the factory parameters that use them. An
@@ -642,6 +651,13 @@ swift package show-dependencies
   `loading`을 보여줍니다. `#PreviewWithContainer` 인자에서는 생성된 initializer나
   helper를 호출할 수 없으므로, 컨테이너는 함수에서 만들고 helper는 wrapper
   view에서 호출하세요.
+- 소유 컨테이너에서 `owner.cancel(.dependency)` 직후 그 provider에 의존하는
+  provider를 `retry`하면 `retryWhileRunning`이 날 수 있으며, 이는 문서화된
+  동작입니다. `cancel`은 취소된 provider를 기다리는 dependant를 취소하지도
+  기다리지도 않으므로, 그 dependant는 정리될 때까지 실행 중입니다. `retry` 전에
+  dependant도 같은 `cancel` 호출에서 선택하거나 그 읽기가 `CancellationError`로
+  끝날 때까지 기다리세요. `OwnedContainers`와 `AsyncPreparation` 문서가 이 순서를
+  설명합니다.
 
 ## 7.0.2
 

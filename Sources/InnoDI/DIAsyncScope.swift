@@ -273,6 +273,9 @@ public struct DIAsyncPreparationPlan: Sendable {
     /// competing close/value/retry/status calls wait for reservation release.
     /// Custom `DIAsyncPreparing` implementations support prepare/close, but
     /// plan retry rejects them before mutation with `nonTransactionalProvider`.
+    /// An affected provider that is still running, including a dependant whose
+    /// operation has not yet returned after its dependency was cancelled,
+    /// rejects the retry before mutation with `retryWhileRunning`.
     public func retry(
         _ selectedProviderIDs: [String]
     ) async throws -> DIAsyncPreparationReport {
@@ -647,6 +650,12 @@ public actor DIAsyncScope<Value: Sendable>: DIAsyncPreparing, DIAsyncRetryPartic
     /// ready values, cached failures, and closed scopes remain unchanged.
     /// Cancellation does not advance the generation; ``retry()`` starts a
     /// clean generation after running work was cancelled.
+    ///
+    /// The state change is complete when this method returns. Another scope
+    /// whose operation awaits this one is neither cancelled nor awaited: its
+    /// read throws `CancellationError`, and that scope stays running until its
+    /// own operation returns. A plan retry that affects it before then throws
+    /// ``DIAsyncPreparationPlanError/retryWhileRunning(providerID:)``.
     public func cancel() async {
         await waitForRetryReservation()
         switch phase {
