@@ -432,18 +432,22 @@ func resolveHierarchyEdges(
                 return nil
             }
 
+            let visibleCandidates = fileScopeVisibleChildCandidates(
+                childCandidates,
+                for: parent
+            )
             // A module qualifier in a root-path snapshot names a module the
             // snapshot does not know, so the parent's own module cannot
             // break a tie between its candidates.
             let childResolution: HierarchyChildResolution
-            if let moduleQualified, !moduleScopes.isTuistFallback,
-               moduleQualified.candidates.count > 1 {
+            if moduleQualified != nil, !moduleScopes.isTuistFallback,
+               visibleCandidates.count > 1 {
                 childResolution = .ambiguous(
                     makeAmbiguousChildReferenceIssue(
                         parent: parent,
                         subContainer: child,
                         childNominalPath: childNominalPath,
-                        candidates: moduleQualified.candidates
+                        candidates: visibleCandidates
                     )
                 )
             } else {
@@ -451,7 +455,7 @@ func resolveHierarchyEdges(
                     parent: parent,
                     subContainer: child,
                     childNominalPath: childNominalPath,
-                    childCandidates: moduleScopes.narrow(childCandidates, for: parent),
+                    childCandidates: moduleScopes.narrow(visibleCandidates, for: parent),
                     moduleGraph: moduleGraph
                 )
             }
@@ -483,6 +487,25 @@ func resolveHierarchyEdges(
     }
 
     return ResolvedHierarchyEdgesResult(edges: edges, pendingIssues: pendingIssues)
+}
+
+/// Same-named child containers narrowed by the rule the graph applies
+/// (`fileScopeVisibleCandidates`): a file-private candidate in the parent's
+/// file wins, and file-private candidates in other files are invisible.
+/// A single candidate, or a narrowing that would leave none, is kept as is.
+private func fileScopeVisibleChildCandidates(
+    _ candidates: [WorkspaceHierarchyContainerRecord],
+    for parent: WorkspaceHierarchyContainerRecord
+) -> [WorkspaceHierarchyContainerRecord] {
+    guard candidates.count > 1 else {
+        return candidates
+    }
+    let visible = fileScopeVisibleCandidates(
+        candidates,
+        referencingFile: parent.filePath,
+        fileScopedDeclaringFile: { $0.isFileScoped ? $0.filePath : nil }
+    ).candidates
+    return visible.isEmpty ? candidates : visible
 }
 
 func reachablePathsAndEdges(

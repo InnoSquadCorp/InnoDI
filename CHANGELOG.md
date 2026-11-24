@@ -38,9 +38,14 @@ Current development train: `7.1.0` (unreleased)
   different Tuist modules whose `Project.swift` lists their sources. Hierarchy
   validation in a Tuist workspace uses those modules too, so same-named
   components of different modules and a component beside an unrelated root no
-  longer fail. Concurrent runs that share the plugin's state directory no
+  longer fail, and so do `fileprivate` components with one name in different
+  files of one target. Concurrent runs that share the plugin's state directory no
   longer fail with `POSIXLockError` (`ENOENT`) or validate one signature twice
-  at once when one of them removes the other's cached result.
+  at once when one of them removes the other's cached result, and a run that
+  dies while recovering a stale lock no longer makes every later run of that
+  signature time out. The Integration Guide now states that a native Xcode
+  project's gate sees only the built target's sources, and how to validate a
+  container that mounts one from another target.
 - Make five accepted container shapes compile or fail with one InnoDI
   diagnostic instead of an error inside the expansion. A container under a
   custom global actor such as `@SessionActor` keeps that actor on its async
@@ -248,6 +253,41 @@ a first run is still validating. A directory whose lock file holds no
 metadata is now removed only once it is older than `INNODI_STALE_LOCK_AGE`,
 the age at which a waiting run would recover it, instead of at once.
 
+A run that recovers a dead holder's lock now records its PID, creation time
+and boot ID in `<lock>.recovering`, the file that keeps a second run from
+recovering the same lock, and a later run takes that file over by the lock's
+own rule: at once when it names a dead PID or an earlier boot, and, without
+readable metadata, as 7.0 wrote it, once it is older than
+`INNODI_STALE_LOCK_AGE`. A run that died while recovering used to leave the
+file behind; every later run of that signature then waited
+`INNODI_LOCK_TIMEOUT` and failed with `Timed out waiting for the InnoDI
+validation coordinator lock.`, and a prune kept the directory, until someone
+deleted the file. A file whose owner is alive is never taken over, and a run
+holds a lock or recovery file only while its path still names the file the run
+locked, so two runs never recover or hold one lock at once. This applies to
+`signature.lock` as well.
+
+Hierarchy validation reads same-named `@SubContainer` children by the graph's
+file-private rule in every mode: a child declared `fileprivate`, or nested in
+a `private` or `fileprivate` type, wins in its own file and is not a candidate
+in another. Two such components with one name in different files of a
+target, each mounted by a root in its file, now pass where both roots failed
+with `hierarchy.ambiguous-child-reference` and both components with
+`hierarchy.orphan-component`. A root in a third file that sees neither, and
+`internal` namesakes, which Swift rejects, still fail.
+
+The build plugin's limit in native Xcode projects is now documented; the
+plugin behaves as before. Xcode reports no target dependencies to build-tool
+plugins (on Xcode 27.2 the list is empty for explicit target dependencies,
+link-only frameworks and Swift package products alike), so a target's gate
+sees only its own sources. A container that mounts or references a container
+of another target or package fails with `graph.unresolved-container-reference`,
+or, for a root mounting a component, `hierarchy.unresolved-child-reference`.
+[Integration Guide](Sources/InnoDI/InnoDI.docc/IntegrationGuide.md#build-plugin)
+lists the remedies: declare both containers in Swift package targets, use a
+Tuist workspace, or, for a container outside every root's hierarchy, opt it
+out with `validateDAG: false`.
+
 The container macros change generated spellings that callers never write. The
 `withOverrides` generic parameter is now `_InnoDIOperationResult` (was
 `OperationResult`) and the hosted feature-root helper's is `_InnoDIIdentity`
@@ -402,9 +442,12 @@ lookups, sibling `@_exported import` visibility, the deferred-alias set,
 root-path discovery including dangling `.swift` links, the declaration
 preflight's `container.multiple-container-macros`, same-named containers
 that Swift accepts, the root-path module qualifier, Tuist-module hierarchy
-validation, and the root-path `workspace.skipped-source-link` warnings. The
-first build after upgrading revalidates once and repopulates the cache; no
-action is required.
+validation, file-private component namesakes in hierarchy validation, and the
+root-path `workspace.skipped-source-link` warnings. The first build after
+upgrading revalidates once and repopulates the cache; no action is required.
+The cache and lock formats are unchanged; a `<lock>.recovering` file now holds
+the recovering run's metadata, which 7.0 coordinators sharing the directory
+ignore.
 
 The SwiftUI changes keep 7.0 code compiling and behaving the same, with these
 exceptions. A hosted feature root on a `.shared` child now also generates
@@ -468,6 +511,11 @@ In a Tuist workspace, a component renamed or given a root-role parent only to
 satisfy hierarchy validation can be restored; a CI job that relied on the
 fallback to report an orphan component in a module that no root's module
 imports must run a topology-aware check, as module-edge rules already require.
+A `fileprivate` component renamed only because a namesake in another file of
+its target failed hierarchy validation can take its name back. A
+`<lock>.recovering` file left by a crashed build needs no manual deletion any
+more. A native Xcode target whose container mounts another target's container
+still fails as it did; apply one of the Integration Guide's remedies.
 
 After `InnoDI-Migrate --write --swiftui-import-access <access>`, pass the same
 option to the follow-up `InnoDI-Migrate --check` and to `InnoDI-Doctor`. A
@@ -593,6 +641,26 @@ swift package show-dependencies
   번 검증하지 않습니다. 결과는 그 디렉터리의 lock을 얻은 실행만 지우고, metadata
   없는 lock 파일이 있는 디렉터리는 `INNODI_STALE_LOCK_AGE`보다 오래된 뒤에
   지웁니다.
+- stale lock을 복구하던 실행이 종료돼도 그 signature의 이후 실행이 모두
+  `INNODI_LOCK_TIMEOUT` 뒤에 `Timed out waiting for the InnoDI validation
+  coordinator lock.`으로 실패하지 않습니다. 복구하는 실행은 `<lock>.recovering`에
+  자신의 PID, 생성 시각, boot ID를 기록하고, 이후 실행은 그 파일을 lock과 같은
+  규칙으로 넘겨받습니다. 종료된 PID나 이전 boot면 즉시, 7.0이 남긴 것처럼
+  metadata가 없으면 `INNODI_STALE_LOCK_AGE`보다 오래된 뒤입니다. 충돌한 빌드가 남긴
+  `.recovering` 파일을 직접 지울 필요가 없습니다.
+- hierarchy validation이 같은 이름의 `@SubContainer` child를 graph와 같은
+  file-private 규칙으로 읽습니다. 한 target의 서로 다른 파일에 있는 같은 이름의
+  `fileprivate` component를 각 파일의 root가 mount하면 더 이상
+  `hierarchy.ambiguous-child-reference`와 `hierarchy.orphan-component`로 실패하지
+  않습니다. 이를 피하려고 바꾼 component 이름은 되돌릴 수 있습니다.
+- 네이티브 Xcode project에서 build plugin의 한계를 문서화했습니다. 동작은 그대로입니다.
+  Xcode가 build-tool plugin에 target dependency를 알려 주지 않으므로 각 target의
+  검증은 자기 source만 보고, 다른 target이나 package의 컨테이너를 mount하거나
+  참조하는 컨테이너는 `graph.unresolved-container-reference`(component를 mount하는
+  root는 `hierarchy.unresolved-child-reference`)로 실패합니다. 두 컨테이너를 모두
+  Swift package target에 선언하거나, Tuist workspace를 쓰거나, 어떤 root의
+  hierarchy에도 속하지 않는 컨테이너라면 `validateDAG: false`로 제외하세요. 자세한
+  내용은 Integration Guide의 Build Plugin 절에 있습니다.
 - `--root`를 받은 coordinator 실행은 `Feature.ChildContainer` 같은 module 한정
   child type을 `InnoDI-DependencyGraph --root`처럼 읽고, 건너뛴 Swift source link를
   validation summary에 `workspace.skipped-source-link` 경고로 기록합니다. 이 경고는
@@ -606,8 +674,9 @@ swift package show-dependencies
 - build plugin의 shared-run 검증 캐시 키가 version 14(`shared-run-v14`)로
   바뀌었습니다. 7.0.x에서 검증한 workspace는 업그레이드 후 첫 빌드에서 7.1
   규칙(같은 이름 컨테이너의 identity, `--root`의 module 한정자, Tuist module
-  hierarchy validation, `workspace.skipped-source-link` 경고 포함)으로 한 번
-  다시 검증되고 캐시가 다시 채워집니다. 별도 조치는 필요하지 않습니다.
+  hierarchy validation, hierarchy validation의 file-private component 동명 선언,
+  `workspace.skipped-source-link` 경고 포함)으로 한 번 다시 검증되고 캐시가 다시
+  채워집니다. 별도 조치는 필요하지 않습니다.
 - `InnoDI-Doctor`가 정상이거나 올바르게 변환된 프로젝트를 깨진 것으로 보고하던
   문제가 고쳐졌습니다. Doctor가 `--swiftui-import-access`를 받아 그 선택으로
   검사·적용하므로, `--swiftui-import-access internal`로 변환한 root는

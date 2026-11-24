@@ -19,6 +19,9 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
     private let locationConverter: SourceLocationConverter
     private var declarationStack: [String] = []
     private var containerContextStack: [String?] = []
+    /// Parallel to `declarationStack`: whether each enclosing declaration is
+    /// `private` or `fileprivate`.
+    private var fileScopeStack: [Bool] = []
     private var containerBuilders: [String: WorkspaceHierarchyContainerBuilder] = [:]
 
     private(set) var nominalTypes: [SemanticNominalTypeRecord] = []
@@ -43,6 +46,7 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
                     location: builder.location,
                     isComponent: builder.isComponent,
                     isHierarchyRoot: builder.isHierarchyRoot,
+                    isFileScoped: builder.isFileScoped,
                     inputMembers: builder.inputMembers,
                     providedMembers: builder.providedMembers,
                     subContainers: builder.subContainers
@@ -180,6 +184,7 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
         name: String
     ) -> SyntaxVisitorContinueKind {
         declarationStack.append(name)
+        fileScopeStack.append(modifiersLimitDeclarationToFile(node.modifiers))
         declaredTypeNames.insert(name)
         let declarationPath = declarationStack.joined(separator: ".")
         nominalTypes.append(
@@ -197,7 +202,8 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
                 isComponent: role == .component
                     || containsHierarchyAttribute("DIComponent", in: node.attributes),
                 isHierarchyRoot: role == .root
-                    || containsHierarchyAttribute("DIHierarchyRoot", in: node.attributes)
+                    || containsHierarchyAttribute("DIHierarchyRoot", in: node.attributes),
+                isFileScoped: fileScopeStack.contains(true)
             )
             containerContextStack.append(declarationPath)
         } else {
@@ -210,6 +216,9 @@ final class WorkspaceHierarchyFileCollector: SyntaxVisitor {
     private func visitPostNominal() {
         if !declarationStack.isEmpty {
             declarationStack.removeLast()
+        }
+        if !fileScopeStack.isEmpty {
+            fileScopeStack.removeLast()
         }
         if !containerContextStack.isEmpty {
             containerContextStack.removeLast()
@@ -370,6 +379,9 @@ struct WorkspaceHierarchyContainerRecord: Equatable {
     let location: ValidationIssueLocation
     let isComponent: Bool
     let isHierarchyRoot: Bool
+    /// The declaration, or an enclosing type, is `private` or `fileprivate`:
+    /// only references in `filePath` can name it.
+    let isFileScoped: Bool
     let inputMembers: [String: WorkspaceHierarchyMemberRecord]
     let providedMembers: [String: WorkspaceHierarchyMemberRecord]
     let subContainers: [WorkspaceHierarchySubContainerRecord]
@@ -386,6 +398,7 @@ struct WorkspaceHierarchyContainerRecord: Equatable {
             location: location,
             isComponent: isComponent,
             isHierarchyRoot: isHierarchyRoot,
+            isFileScoped: isFileScoped,
             inputMembers: inputMembers,
             providedMembers: providedMembers,
             subContainers: subContainers
@@ -399,6 +412,7 @@ private struct WorkspaceHierarchyContainerBuilder {
     let location: ValidationIssueLocation
     var isComponent: Bool = false
     var isHierarchyRoot: Bool = false
+    var isFileScoped: Bool = false
     var inputMembers: [String: WorkspaceHierarchyMemberRecord] = [:]
     var providedMembers: [String: WorkspaceHierarchyMemberRecord] = [:]
     var subContainers: [WorkspaceHierarchySubContainerRecord] = []

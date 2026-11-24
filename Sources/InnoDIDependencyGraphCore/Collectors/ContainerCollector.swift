@@ -192,10 +192,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
 
     private func visitContainerDeclaration(_ node: some DeclGroupSyntax, name: String) -> SyntaxVisitorContinueKind {
         beginDeclarationContext(named: name)
-        fileScopeStack.append(node.modifiers.contains { modifier in
-            modifier.name.tokenKind == .keyword(.private)
-                || modifier.name.tokenKind == .keyword(.fileprivate)
-        })
+        fileScopeStack.append(modifiersLimitDeclarationToFile(node.modifiers))
         declaredTypeNames.insert(name)
         collectIfContainer(node, displayName: name)
         return .visitChildren

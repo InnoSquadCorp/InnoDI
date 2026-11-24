@@ -18,6 +18,13 @@ live 검증 전에 별도의 `signature.lock`이 digest cache 수집을 직렬�
 metadata가 없거나 읽을 수 없을 때만 쓰는 fallback이며, 살아 있는 것으로
 확인된 PID를 무시하지 않습니다.
 
+lock 하나는 한 번에 한 실행만 복구합니다. 복구하는 실행은 먼저
+`<lock>.recovering`을 얻고, 같은 metadata를 거기에 기록하며, 끝날 때까지 그
+파일에 advisory lock을 유지합니다. 복구 도중 종료된 실행이 남긴 이 파일은 lock과
+같은 규칙으로 넘겨받습니다. metadata가 종료된 PID나 이전 boot를 가리키면 즉시,
+읽을 수 있는 metadata가 없으면 stale age보다 오래된 뒤에 넘겨받습니다. 주인이 살아
+있는 복구 파일은 넘겨받지 않습니다.
+
 signature마다 결과는 lock 옆의 자기 디렉터리에 남고, 실행은 다른 signature의
 디렉터리를 지웁니다. 지우기 전에 검증하는 실행과 똑같이 그 디렉터리의 lock을
 얻으며, 위에서 설명한 종료된 holder의 lock 복구도 같은 방식으로 거칩니다.

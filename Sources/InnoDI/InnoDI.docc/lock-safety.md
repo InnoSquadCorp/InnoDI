@@ -19,6 +19,13 @@ A terminated holder is recoverable immediately when its metadata identifies a
 dead PID or an earlier boot. The stale-age threshold is only the fallback for
 missing or unreadable metadata; it never overrides a known live PID.
 
+Only one run recovers a lock at a time: it first takes `<lock>.recovering`,
+records the same metadata there, and holds an advisory lock on that file until
+it is done. A run that finds the file left by a recoverer that died takes it
+over by the lock's own rule: at once when its metadata names a dead PID or an
+earlier boot, and, without readable metadata, once it is older than the
+stale-age threshold. A recovery file whose owner is alive is never taken over.
+
 Each signature keeps its result in its own directory beside the lock, and a
 run removes the directories of other signatures. It removes one only after
 it takes that directory's lock as a validating run does, including the

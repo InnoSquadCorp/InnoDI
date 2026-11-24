@@ -522,7 +522,10 @@ constructed on that actor; see <doc:DIContainer>.
 - `graph.unresolved-container-reference` — a container reference resolves to
   no analyzed container. `--root` has no module names and reads a leading
   component as a module only where the Container Edges section of
-  <doc:Validation> says it does.
+  <doc:Validation> says it does. In a native Xcode project, the build plugin
+  sees only the built target's sources, so a container declared in another
+  target or Swift package also reports this code; the Build Plugin section of
+  <doc:IntegrationGuide> lists the remedies.
 - `graph.excluded-container-reference` — a container reference uses a shape
   the semantic resolver does not support; the line names the reason.
 - `graph.duplicate-semantic-identity` — two unconditional declarations share
@@ -641,9 +644,13 @@ The build plugin validates cross-module `@SubContainer` edges with these
 codes:
 
 - `hierarchy.unresolved-child-reference` — the child type resolves to no known
-  container.
+  container. In a native Xcode project this includes a component declared in
+  another target or Swift package; see the Build Plugin section of
+  <doc:IntegrationGuide>.
 - `hierarchy.ambiguous-child-reference` — the child type resolves to more than
-  one container.
+  one container. A file-private child, declared `fileprivate` or nested in a
+  `private` or `fileprivate` type, wins over its namesakes in the parent's own
+  file and is not a candidate in any other file.
 - `hierarchy.child-not-in-workspace` (warning) — no container record exists for
   the child, so the cross-module checks for that edge are skipped.
 - `hierarchy.child-not-component` — the edge crosses modules, but the child

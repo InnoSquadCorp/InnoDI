@@ -220,13 +220,13 @@ struct GraphContainerVisibilityIndex {
             return resolution
         }
 
-        let sameFile = candidates.filter {
-            declaringFileByFileScopedID[$0] == referencingFile
-        }
-        var chosen = sameFile.isEmpty
-            ? candidates.filter { declaringFileByFileScopedID[$0] == nil }
-            : sameFile
-        if sameFile.isEmpty,
+        let visible = fileScopeVisibleCandidates(
+            candidates,
+            referencingFile: referencingFile,
+            fileScopedDeclaringFile: { declaringFileByFileScopedID[$0] }
+        )
+        var chosen = visible.candidates
+        if !visible.inReferencingFile,
            let moduleScope,
            chosen.count > 1,
            chosen.allSatisfy({ moduleScopeByID[$0] != nil }) {

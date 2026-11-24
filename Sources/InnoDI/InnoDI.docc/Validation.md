@@ -90,7 +90,10 @@ namesake in its own file and never reaches one in another file; in the Tuist
 fallback it prefers its own module's namesake, then one from a module the
 file imports. Two same-named containers that Swift rejects, such as two
 `internal` declarations in one module or a `fileprivate` and an `internal`
-one, still fail.
+one, still fail. Build-time hierarchy validation reads a `@SubContainer` child
+by the same file-private rule, so a root and its component may share their
+names with a root and component in another file when both components are
+file-private.
 
 ## Global DAG Validation
 

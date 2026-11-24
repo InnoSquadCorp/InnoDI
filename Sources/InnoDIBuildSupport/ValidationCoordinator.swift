@@ -311,10 +311,12 @@ package enum BootIDProvider {
 // module in a reference that would otherwise be reported as unresolved, in
 // the graph and in hierarchy validation. It also covers hierarchy validation
 // that keeps the Tuist fallback's modules apart (child lookup and the orphan
-// check), and root-path `workspace.skipped-source-link` warnings, whose links
-// join the signature only when a root has one. The on-disk cache and lock
-// formats are unchanged; pruning another signature's directory now takes its
-// lock first.
+// check) and reads file-private child namesakes by the graph's rule, and
+// root-path `workspace.skipped-source-link` warnings, whose links join the
+// signature only when a root has one. The on-disk cache and lock formats are
+// unchanged; pruning another signature's directory now takes its lock first,
+// and a stale-lock recoverer records lock metadata in its `.recovering` file,
+// which no cached result depends on.
 // Version 11 adds the Swift type qualifier required by generated Overrides
 // builders with slots. Unchanged consumers must not reuse pre-helper results.
 // Version 10 covers the 7.0 validator contract: canonical parent key paths,

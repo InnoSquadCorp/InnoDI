@@ -516,7 +516,10 @@ struct App {
 - `graph.unresolved-container-reference` — 컨테이너 참조가 분석한 어떤
   컨테이너로도 해석되지 않습니다. `--root`에는 module 이름이 없으며,
   <doc:Validation>의 컨테이너 간 edge 절에 적힌 경우에만 첫 구성 요소를
-  module로 읽습니다.
+  module로 읽습니다. 네이티브 Xcode project에서는 build plugin이 빌드하는
+  target의 source만 보므로, 다른 target이나 Swift package에 선언한 컨테이너도
+  이 코드를 냅니다. 대처 방법은 <doc:IntegrationGuide>의 Build Plugin 절에
+  있습니다.
 - `graph.excluded-container-reference` — 컨테이너 참조가 semantic resolver가
   지원하지 않는 형태입니다. 해당 줄에 이유가 표시됩니다.
 - `graph.duplicate-semantic-identity` — 조건 없는 두 선언이 하나의 컨테이너
@@ -630,9 +633,13 @@ struct App {
 build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증합니다.
 
 - `hierarchy.unresolved-child-reference` — child 타입이 알려진 컨테이너로
-  해석되지 않습니다.
+  해석되지 않습니다. 네이티브 Xcode project에서는 다른 target이나 Swift
+  package에 선언한 component도 여기에 해당합니다. <doc:IntegrationGuide>의
+  Build Plugin 절을 보세요.
 - `hierarchy.ambiguous-child-reference` — child 타입이 둘 이상의 컨테이너로
-  해석됩니다.
+  해석됩니다. `fileprivate`으로 선언했거나 `private`·`fileprivate` 타입 안에
+  둔 file-private child는 parent와 같은 파일에서는 동명 컨테이너보다 우선하고,
+  다른 파일에서는 후보가 아닙니다.
 - `hierarchy.child-not-in-workspace` (warning) — child의 컨테이너 기록이 없어
   그 edge의 교차 module 검사를 건너뜁니다.
 - `hierarchy.child-not-component` — edge가 module을 넘지만 child가

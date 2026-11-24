@@ -57,6 +57,32 @@ native Xcode project or a Tuist-generated project. For Tuist workspaces, it
 discovers the workspace root and builds one production-source snapshot so
 cross-project container references remain visible to source-level validation.
 
+In a native Xcode project, and in a Tuist project without both
+`Workspace.swift` and `Tuist.swift`, each target's validation sees only that
+target's own sources. The Xcode plugin API reports no target dependencies: on
+Xcode 27.2, `XcodeTarget.dependencies` is empty for an explicit Target
+Dependencies entry, for a framework that is only linked, and for a Swift
+package product, whether the build names the project or a workspace. A
+container that the target names from another target or package therefore
+resolves to nothing. A `@SubContainer` or `@SubContainerFactory` child, a
+`Lazy` or `Provider` argument that names a `…Container`, or a factory call that
+constructs a container of its property's type fails the build with
+`graph.unresolved-container-reference`; a root that mounts another target's
+component fails with `hierarchy.unresolved-child-reference`. References inside
+the target and every other check are unaffected. Choose one remedy:
+
+- Declare both containers in Swift package targets, the mounting one in a
+  target whose manifest depends on the other. The package's gate reads that
+  dependency, also when Xcode builds the package, and the app target uses the
+  mounting container.
+- In a Tuist project, add `Workspace.swift` beside `Tuist.swift`. The Tuist
+  fallback described next validates the whole workspace as one snapshot.
+- Write `@DIContainer(validateDAG: false)` on the mounting container. That
+  removes its references, the failing one included, from DAG validation in the
+  plugin and in `InnoDI-DependencyGraph`, so only the compiler checks the child
+  type; see <doc:DAGValidation>. Hierarchy validation still checks a root and
+  every container a root mounts, so this does not help there.
+
 The Xcode plugin API does not expose Tuist's complete cross-project target
 dependency topology. The Tuist fallback therefore validates the full source DAG
 and declaration contracts, but module-edge hierarchy rules that depend on the

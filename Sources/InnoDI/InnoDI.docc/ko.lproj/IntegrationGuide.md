@@ -53,6 +53,31 @@ project 또는 Tuist가 생성한 project의 모든 container target에 직접 �
 Tuist workspace에서는 workspace root를 찾고 하나의 production-source snapshot을
 만들어 교차 project container 참조를 source-level validation에 포함합니다.
 
+네이티브 Xcode project와 `Workspace.swift`·`Tuist.swift`를 함께 두지 않은 Tuist
+project에서는 각 target의 검증이 그 target 자신의 source만 봅니다. Xcode plugin
+API가 target dependency를 알려 주지 않기 때문입니다. Xcode 27.2에서
+`XcodeTarget.dependencies`는 Target Dependencies에 명시한 target, link만 한
+framework, Swift package product 모두에 대해 비어 있으며, 빌드가 project를
+지정하든 workspace를 지정하든 같습니다. 그래서 target이 다른 target이나 package의
+컨테이너를 가리키면 아무것으로도 해석되지 않습니다. `@SubContainer`나
+`@SubContainerFactory` child, `…Container`를 가리키는 `Lazy`·`Provider` 인자,
+property 타입의 컨테이너를 만드는 factory 호출은
+`graph.unresolved-container-reference`로 빌드가 실패하고, 다른 target의
+component를 mount하는 root는 `hierarchy.unresolved-child-reference`로
+실패합니다. target 안의 참조와 나머지 검사는 영향을 받지 않습니다. 다음 중 하나를
+고르세요.
+
+- 두 컨테이너를 모두 Swift package target에 선언하고, mount하는 쪽은 다른 쪽에
+  의존하는 target에 두세요. package의 검증은 Xcode가 package를 빌드할 때도 그
+  dependency를 읽으며, app target은 mount하는 컨테이너를 사용합니다.
+- Tuist project라면 `Tuist.swift` 옆에 `Workspace.swift`를 추가하세요. 아래에서
+  설명하는 Tuist fallback이 workspace 전체를 하나의 snapshot으로 검증합니다.
+- mount하는 컨테이너에 `@DIContainer(validateDAG: false)`를 쓰세요. 실패하는
+  참조를 포함한 그 컨테이너의 참조가 plugin과 `InnoDI-DependencyGraph`의 DAG
+  검증에서 모두 빠지므로, child 타입은 컴파일러만 검사합니다.
+  <doc:DAGValidation>을 보세요. hierarchy validation은 root와 root가 mount하는
+  모든 컨테이너를 계속 검사하므로, 그런 컨테이너에는 도움이 되지 않습니다.
+
 Xcode plugin API는 Tuist의 전체 교차 project target dependency topology를 제공하지
 않습니다. 따라서 Tuist fallback은 full source DAG와 declaration contract를 검증하지만,
 정확한 target graph에 의존하는 module-edge hierarchy 규칙은 topology-aware SwiftPM

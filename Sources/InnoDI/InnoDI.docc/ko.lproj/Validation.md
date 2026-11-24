@@ -89,7 +89,9 @@ file-private 동명 선언을 우선하고, 다른 파일의 file-private 선언
 않습니다. Tuist fallback에서는 자기 module의 동명 선언을 우선하고, 그다음 파일이
 import한 module의 선언을 따릅니다. 한 module의 `internal` 선언 둘이나
 `fileprivate` 선언과 `internal` 선언처럼 Swift가 거부하는 같은 이름의 두
-컨테이너는 여전히 실패합니다.
+컨테이너는 여전히 실패합니다. 빌드 시점 hierarchy validation도 `@SubContainer`
+child를 같은 file-private 규칙으로 읽으므로, 두 component가 file-private이면 한
+파일의 root와 component가 다른 파일의 root·component와 같은 이름을 써도 됩니다.
 
 ## Global DAG Validation
 
