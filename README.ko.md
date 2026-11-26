@@ -825,7 +825,10 @@ effect, canonical wiring, 명시적 collection 계약을 포함하며 source 줄
 생성된 eager, on-demand, transient, async, override, cache-hit, wait 경로가 이제
 자동으로 event를 보냅니다. runtime module에 target mapping이 있으면
 `providerID`는 schema-v6 graph ID와 일치하고, 없으면 reflection으로 얻은
-module-qualified container path를 사용합니다. `ownerID`는 컨테이너 인스턴스,
+module-qualified container path를 사용합니다. 다른 파일이나 Tuist module의 같은
+이름 컨테이너와 함께 받아들여져 graph ID가 파일로 한정된 컨테이너는 event에서
+한정하지 않은 형태를 유지하므로, 그 ID는 graph와 일치하지 않습니다.
+`ownerID`는 컨테이너 인스턴스,
 `generation`은 재생성 세대, `instanceID`는 start와 terminal/cache/wait event를
 연결합니다. wait event는 관련 provider와 instance도 기록합니다. InnoDI는
 service factory 내부에서 시작한 task를 추적하지 않습니다. 생성 코드 밖의

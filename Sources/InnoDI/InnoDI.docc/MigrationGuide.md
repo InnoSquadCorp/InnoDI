@@ -18,7 +18,7 @@ changes a consumer must make**.
 | 4.2 → 4.3 | Feature-root helper integration | Move new SwiftUI feature root helpers from stacked `@DIFeatureRoot` usage into `@SubContainer(featureRoot:)` or `featureRoots:`. `@DIFeatureRoot` remains deprecated for compatibility. |
 | 4.x → 4.x+1 (experimental) | `@GenerateMock` opt-in | RFC 0001 stage 1-3 ship as **experimental** — the attribute is stable, the generated mock shape may evolve. Adoption is opt-in. See <doc:AutoMock>. |
 | 5.x → 6.0 | Explicit input and container-role vocabulary | Replace `@Provide(.input)` with `@Input`, and hierarchy/isolation markers with `@DIContainerRole`; see [5.x → 6.0](#5x--60-vocabulary). |
-| 7.0 → 7.1 | `@GenerateMock` general availability | Most code needs no source change. Semantic versioning now covers the generated mock shape. `@GenerateMock` now rejects a requirement whose own platform `@available` is later than InnoDI's minimum platforms and a `where Self:` refinement other than `Sendable` or `AnyObject`; a hosted feature root on a `.shared` child deprecates `close:`; `InnoDI-Doctor` rejects options it used to ignore. `CHANGELOG.md` lists every upgrade action. See <doc:AutoMock>. |
+| 7.0 → 7.1 | `@GenerateMock` general availability | Most code needs no source change. Semantic versioning now covers the generated mock shape. `@GenerateMock` now rejects a requirement whose own platform `@available` is later than InnoDI's minimum platforms and a `where Self:` refinement other than `Sendable` or `AnyObject`; a hosted feature root on a `.shared` child deprecates `close:`; `InnoDI-Doctor` rejects options it used to ignore. The build plugin can now report a dependency cycle through a `Lazy` or `Provider` argument that a same-named `fileprivate` or Tuist-module container used to make ambiguous, and the trap for a `Lazy` or `Provider` handle resolved during initialization has new text. Renames and root roles that only worked around build-plugin failures can be reverted. `CHANGELOG.md` lists every upgrade action. See <doc:AutoMock>. |
 | 6.x → 7.0 | Canonical parent key paths, explicit SwiftUI imports, typed prewarm, optional owned async lifecycle | Spell sub-container parent key paths as `\Self.member` and import SwiftUI wherever a file imports `InnoDISwiftUI`; `InnoDI-Migrate` does both. Raise macOS targets to 14 and move host-owner observation to Observation. Migrate key-path prewarm calls by hand. Owned preparation and override helpers are optional additions; see [6.x → 7.0](#6x--70). |
 | 4.x → 5.0 | Contract hardening | Remove `concrete:` and deprecated `@DIFeatureRoot`; adopt the supported declaration matrix, actor-correct access, and graph JSON schema v2. `@GenerateMock` remains experimental until its independent GA criteria pass. |
 
@@ -592,7 +592,7 @@ and eager, `Lazy`, or `Provider` kind. Fixed and assisted child ownership also
 records canonical child-input-to-parent-provider binding pairs. Schema v6 adds
 explicit collection kind, key, order, contributor ID, and contributor lifetime.
 Source line and column changes remain diagnostic-only, while endpoint,
-deferred-kind, or collection metadata changes are contractual. The CLI rejects
+deferred-kind, or collection metadata changes are contractual. `--diff` rejects
 older documents, providers missing binding arrays, and malformed collection
 metadata, so regenerate both baselines before enabling
 `--check-contract` on this version.

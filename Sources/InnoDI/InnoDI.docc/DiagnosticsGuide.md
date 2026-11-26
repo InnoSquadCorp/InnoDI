@@ -717,19 +717,21 @@ storage layout.
 
 `InnoDI-Doctor` and `InnoDI-Migrate` print these codes without the `InnoDI.`
 prefix. Doctor prints each one as `[ERROR]` or `[WARNING]` followed by the
-code and a path, and its schema-v3 JSON report lists it under
-`diagnostics[].id`. Doctor exits `0` for a healthy report; `1` when it reports
-a diagnostic, a migration change still pending after any `--apply`, or a failed
-or unverified build; `2` when it cannot inspect the root at all, such as for a
-Swift source link, which the error names; and `64` for invalid options. Its
+code and a path, or `<workspace>` for a code without one, and its schema-v3
+JSON report lists it under `diagnostics[].id`. Doctor exits `0` for a healthy
+report; `1` when it reports a diagnostic, a migration change still pending
+after any `--apply`, or a failed or unverified build; `2` when it stops with an
+`Error:` line instead of a report, such as for a Swift source link, which the
+error names, a source it cannot read or decode as UTF-8, or an `--apply` write
+that fails; and `64` for invalid options. Its
 plugin and graph checks leave out the Swift files of a DocC catalog (a `*.docc`
 directory), which SwiftPM does not compile, and nested Git repositories, which
 `InnoDI-Migrate` also skips.
 
 - `doctor.package-manifest.missing` (error) — the root has no readable
-  `Package.swift`, `Tuist/Package.swift`, or Tuist manifest (`Tuist.swift`,
-  `Workspace.swift`, or `Project.swift`), or that file is not UTF-8. Run Doctor
-  at a Swift package or Tuist workspace root.
+  `Package.swift` or `Tuist/Package.swift` and no Tuist `Workspace.swift` or
+  `Project.swift` (`Tuist.swift` alone does not count), or the manifest Doctor
+  chose is not UTF-8. Run Doctor at a Swift package or Tuist workspace root.
 - `doctor.toolchain.minimum` (error) — the `swift-tools-version` line, or a
   Tuist `swiftVersion` or `SWIFT_VERSION` value, is below Swift 6.2. Raise it
   deliberately before adopting InnoDI.
@@ -747,15 +749,15 @@ directory), which SwiftPM does not compile, and nested Git repositories, which
 - `doctor.plugin.analysis-incomplete` (error) — Doctor cannot prove which
   target owns a container source or whether that target attaches the plugin.
   No literal target `name:` or `path:` covers the source, two targets cover it
-  equally, a `plugins:` argument is not a literal array, a nested package's
-  `Package.swift` cannot be read, or the root is a Tuist workspace, whose
-  target mapping Doctor does not read. A directory that no target declares,
+  equally, a `plugins:` argument is not a literal array, the root's or a
+  nested package's `Package.swift` cannot be read, or the root is a Tuist
+  workspace, whose target mapping Doctor does not read. A directory that no target declares,
   such as a leftover example, looks the same as a target whose path is
   computed. Declare a target for the source or remove it when nothing builds
   it; otherwise check that target's plugin by hand.
 - `doctor.graph.incomplete` (warning) — Doctor could not build the provider
-  graph of the sources it checks, for example because a source cannot be read
-  or two declarations share one container identity, so it makes no
+  graph of the sources it checks, for example because two declarations share
+  one container identity, so it makes no
   `unchanged` claim about `--apply`. Run `InnoDI-DependencyGraph` for the
   target and review its preflight diagnostics.
 
@@ -813,8 +815,8 @@ These diagnostics block every write:
   cannot reach it, such as inside an `#if` clause of an attribute list or in a
   macro argument. Migrate it by hand.
 - `migrate.input-argument-unsupported` — the argument list of
-  `@Provide(.input)` has a comment or another argument. Rewrite it to `@Input`
-  by hand.
+  `@Provide(.input)` has a comment or a labeled argument other than
+  `escaping:`. Rewrite it to `@Input` by hand.
 - `migrate.concrete-argument-unsupported` — a `concrete:` argument is not a
   comment-free `true` or `false` literal. Remove it by hand.
 - `migrate.concrete-placement-ambiguous` — a `@Provide(concrete:)` remains
@@ -823,8 +825,9 @@ These diagnostics block every write:
 - `migrate.feature-root-ambiguous` — a `@DIFeatureRoot` remains that the 4.3
   rewrite cannot move. Move it into `@SubContainer(featureRoot:)` by hand.
 - `migrate.parent-key-path-unsupported` — a parent key path in `@SubContainer`
-  or `@SubContainerFactory` has a comment, a nested component, or a
-  non-member spelling. Spell each one as `\Self.member`.
+  or `@SubContainerFactory` has a nested component or another spelling that
+  names no single member, or a comment inside a named root such as
+  `\Parent.member`. Spell each one as `\Self.member`.
 - `migrate.container-role-duplicate` — one container carries two `@DIComponent`
   or two `@DIHierarchyRoot` markers. Remove the duplicate.
 - `migrate.container-role-conflict` — one container is marked as both a

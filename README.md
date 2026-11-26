@@ -854,7 +854,10 @@ a generated container's `_innoDITrace:` argument.
 Generated eager, on-demand, transient, async, override, cache-hit, and wait
 paths now emit automatically. `providerID` matches schema-v6 graph IDs when
 the runtime module has a target mapping; otherwise it falls back to the
-reflected module-qualified container path. `ownerID` separates container
+reflected module-qualified container path. A container whose graph ID is
+file-qualified, because a same-named container in another file or Tuist module
+is accepted beside it, keeps the unqualified form in its events, so those IDs
+do not match the graph. `ownerID` separates container
 instances, `generation` separates rebuilds, and `instanceID` joins a start to
 its terminal/cache/wait events. Wait events also name the related provider and
 instance. InnoDI never introspects tasks started inside a service factory.

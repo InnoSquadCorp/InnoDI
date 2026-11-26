@@ -518,7 +518,7 @@ struct App {
   <doc:Validation>의 컨테이너 간 edge 절에 적힌 경우에만 첫 구성 요소를
   module로 읽습니다. 네이티브 Xcode project에서는 build plugin이 빌드하는
   target의 source만 보므로, 다른 target이나 Swift package에 선언한 컨테이너도
-  이 코드를 냅니다. 대처 방법은 <doc:IntegrationGuide>의 Build Plugin 절에
+  이 코드를 냅니다. 대처 방법은 <doc:IntegrationGuide>의 빌드 플러그인 절에
   있습니다.
 - `graph.excluded-container-reference` — 컨테이너 참조가 semantic resolver가
   지원하지 않는 형태입니다. 해당 줄에 이유가 표시됩니다.
@@ -635,7 +635,7 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
 - `hierarchy.unresolved-child-reference` — child 타입이 알려진 컨테이너로
   해석되지 않습니다. 네이티브 Xcode project에서는 다른 target이나 Swift
   package에 선언한 component도 여기에 해당합니다. <doc:IntegrationGuide>의
-  Build Plugin 절을 보세요.
+  빌드 플러그인 절을 보세요.
 - `hierarchy.ambiguous-child-reference` — child 타입이 둘 이상의 컨테이너로
   해석됩니다. `fileprivate`으로 선언했거나 `private`·`fileprivate` 타입 안에
   둔 file-private child는 parent와 같은 파일에서는 동명 컨테이너보다 우선하고,
@@ -702,19 +702,21 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
 ## Doctor·migration 도구 진단
 
 `InnoDI-Doctor`와 `InnoDI-Migrate`는 이 코드를 `InnoDI.` 접두사 없이
-출력합니다. Doctor는 각 코드를 `[ERROR]` 또는 `[WARNING]` 뒤에 코드와 경로를
-붙여 출력하고, schema-v3 JSON 보고서에는 `diagnostics[].id`로 남깁니다.
-Doctor는 healthy 보고서면 `0`, 진단이나 `--apply` 뒤에도 남은 migration 변경,
-실패했거나 확인되지 않은 build가 있으면 `1`, Swift source link처럼 root를 아예
-검사할 수 없으면 `2`(오류가 그 link를 알려 줍니다), 잘못된 옵션이면 `64`로
-종료합니다. plugin 검사와 그래프 검사는 SwiftPM이 컴파일하지 않는 DocC
+출력합니다. Doctor는 각 코드를 `[ERROR]` 또는 `[WARNING]` 뒤에 코드와
+경로(경로가 없는 코드는 `<workspace>`)를 붙여 출력하고, schema-v3 JSON
+보고서에는 `diagnostics[].id`로 남깁니다. Doctor는 healthy 보고서면 `0`, 진단이나
+`--apply` 뒤에도 남은 migration 변경, 실패했거나 확인되지 않은 build가 있으면
+`1`, 보고서 대신 `Error:` 줄을 출력하고 멈추면 `2`, 잘못된 옵션이면 `64`로
+종료합니다. `2`는 Swift source link(오류가 그 link를 알려 줍니다), 읽을 수 없거나
+UTF-8로 해석할 수 없는 source, 실패한 `--apply` 쓰기 같은 경우입니다. plugin 검사와 그래프 검사는 SwiftPM이 컴파일하지 않는 DocC
 catalog(`*.docc` 디렉터리)의 Swift 파일과, `InnoDI-Migrate`도 건너뛰는 nested
 Git repository를 제외합니다.
 
 - `doctor.package-manifest.missing` (error) — root에 읽을 수 있는
-  `Package.swift`, `Tuist/Package.swift`, Tuist manifest(`Tuist.swift`,
-  `Workspace.swift`, `Project.swift`)가 없거나 그 파일이 UTF-8이 아닙니다.
-  Swift package나 Tuist workspace root에서 Doctor를 실행하세요.
+  `Package.swift`나 `Tuist/Package.swift`가 없고 Tuist `Workspace.swift`나
+  `Project.swift`도 없거나(`Tuist.swift`만으로는 해당하지 않습니다), Doctor가
+  고른 manifest가 UTF-8이 아닙니다. Swift package나 Tuist workspace root에서
+  Doctor를 실행하세요.
 - `doctor.toolchain.minimum` (error) — `swift-tools-version` 줄이나 Tuist
   `swiftVersion`·`SWIFT_VERSION` 값이 Swift 6.2보다 낮습니다. InnoDI를 도입하기
   전에 의도적으로 올리세요.
@@ -731,13 +733,13 @@ Git repository를 제외합니다.
 - `doctor.plugin.analysis-incomplete` (error) — Doctor가 컨테이너 source를 가진
   target이나 그 target의 plugin 연결을 증명할 수 없습니다. 리터럴 target
   `name:`·`path:`가 source를 덮지 않거나, 두 target이 똑같이 덮거나, `plugins:`
-  인자가 리터럴 배열이 아니거나, nested package의 `Package.swift`를 읽을 수
-  없거나, root가 Doctor가 target 매핑을 읽지 않는 Tuist workspace인 경우입니다.
+  인자가 리터럴 배열이 아니거나, root나 nested package의 `Package.swift`를 읽을
+  수 없거나, root가 Doctor가 target 매핑을 읽지 않는 Tuist workspace인 경우입니다.
   남은 예제처럼 어떤 target도 선언하지 않은 디렉터리는 path를 계산하는 target과
   똑같이 보입니다. source에 target을 선언하거나, 아무것도 빌드하지 않으면
   지우세요. 그 밖에는 target의 plugin을 직접 확인하세요.
-- `doctor.graph.incomplete` (warning) — source를 읽을 수 없거나 두 선언이 한
-  컨테이너 identity를 공유하는 등의 이유로 Doctor가 검사하는 source의 provider
+- `doctor.graph.incomplete` (warning) — 두 선언이 한 컨테이너 identity를
+  공유하는 등의 이유로 Doctor가 검사하는 source의 provider
   그래프를 만들지 못해서 `--apply`에 대해 `unchanged`를 주장하지 않습니다.
   해당 target에 `InnoDI-DependencyGraph`를 실행하고 preflight 진단을
   확인하세요.
@@ -792,7 +794,7 @@ Doctor는 검사하는 source의 provider cycle에 `container.dependency-cycle`
 - `migrate.legacy-form-unsupported` — attribute 목록의 `#if` 절 안이나 macro
   인자처럼 rewrite가 닿지 않는 곳에 legacy 표기가 있습니다. 직접 변환하세요.
 - `migrate.input-argument-unsupported` — `@Provide(.input)`의 인자 목록에 주석이나
-  다른 인자가 있습니다. 직접 `@Input`으로 바꾸세요.
+  `escaping:` 외의 label 있는 인자가 있습니다. 직접 `@Input`으로 바꾸세요.
 - `migrate.concrete-argument-unsupported` — `concrete:` 인자가 주석 없는 `true`나
   `false` 리터럴이 아닙니다. 직접 지우세요.
 - `migrate.concrete-placement-ambiguous` — 직접적인 `@DIContainer` member가 아닌
@@ -802,8 +804,9 @@ Doctor는 검사하는 source의 provider cycle에 `container.dependency-cycle`
   `@DIFeatureRoot`가 남아 있습니다. 직접 `@SubContainer(featureRoot:)`로
   옮기세요.
 - `migrate.parent-key-path-unsupported` — `@SubContainer`나
-  `@SubContainerFactory`의 parent key path에 주석, 중첩 구성 요소, member가 아닌
-  표기가 있습니다. 각각 `\Self.member`로 쓰세요.
+  `@SubContainerFactory`의 parent key path에 중첩 구성 요소처럼 member 하나를
+  가리키지 않는 표기가 있거나, `\Parent.member` 같은 이름 있는 root 안에 주석이
+  있습니다. 각각 `\Self.member`로 쓰세요.
 - `migrate.container-role-duplicate` — 한 컨테이너에 `@DIComponent`나
   `@DIHierarchyRoot` marker가 두 개 있습니다. 중복을 지우세요.
 - `migrate.container-role-conflict` — 한 컨테이너가 component와 root로 동시에

@@ -46,7 +46,9 @@ coordinated build pipeline은 다음을 추가합니다.
 5. metrics / summary artifact emission
 
 plugin은 빌드하는 target과 그 target이 의존하는 모든 target의 snapshot을
-검증합니다. hierarchy validation은 child reference와 input type을 그것을 선언한
+검증합니다. 네이티브 Xcode project에서는 Xcode가 plugin에 target dependency를
+알려 주지 않으므로 이 snapshot에 빌드하는 target만 들어 있습니다.
+<doc:IntegrationGuide>를 보세요. hierarchy validation은 child reference와 input type을 그것을 선언한
 target 기준으로 해석합니다. `Cart` 같은 부분 표기는 그 target 자신의 nested
 `Checkout.Cart`에 닿지만, 다른 target의 선언에는 작성된 경로나 module-qualified
 경로로만 닿습니다. 따라서 dependency에 있는 nested `Shop.Cart`나
@@ -166,6 +168,11 @@ property나 method처럼 `@Provide` attribute 밖의 코드는 edge 없이 자�
 못합니다. 다른 edge가 자식에 닿지 않으면 `--unused`가 그 자식을 나열하고
 `--root-pruning roots`는 그 자식을 뺍니다. 그래프가 자식을 소유해야 한다면
 `@SubContainer`나 `@SubContainerFactory`로 mount하세요.
+
+`@Provide` 인자에서 `ChildContainer(...)`를 호출하는 행은 자식이 다른 module에
+선언된 경우에만 컴파일됩니다. 부모와 같은 module에서는 Swift가 이런 호출에
+`'ChildContainer' cannot be constructed because it has no accessible
+initializers`를 보고합니다. 대신 쓸 표기는 <doc:Provide>에 있습니다.
 
 `validateDAG: false` 컨테이너는 global DAG validation에서 제외되지만, 지원하지
 않는 provider 선언과 명시적 sibling edge의 효과 불일치는 여전히 compile-time

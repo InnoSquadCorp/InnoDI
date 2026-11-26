@@ -7,7 +7,8 @@ The vocabulary types every InnoDI graph consumer shares.
 A dependency graph is expressed as two flat collections:
 
 - **Nodes** — one `DependencyGraphNode` per container type. Each carries
-  a stable `id` (semantic path), a human-friendly `displayName`, a flag
+  a stable `id` (semantic path, qualified by file for same-named
+  containers the graph accepts), a human-friendly `displayName`, a flag
   for whether the container is the hierarchy root, and the names of the
   ordinary input members the parent must provide and a separate
   `assistedInputs` list supplied at child-factory call time.

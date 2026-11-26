@@ -69,7 +69,11 @@ resolves to nothing. A `@SubContainer` or `@SubContainerFactory` child, a
 constructs a container of its property's type fails the build with
 `graph.unresolved-container-reference`; a root that mounts another target's
 component fails with `hierarchy.unresolved-child-reference`. References inside
-the target and every other check are unaffected. Choose one remedy:
+the target are unaffected. Other checks that read another target's
+declarations see none either: the generated-qualifier shadow check leaves a
+shadow declared in another target to the compiler, and a generated site in a
+class whose superclass another target declares fails closed with
+`generated-qualifier.inheritance-unverifiable`. Choose one remedy:
 
 - Declare both containers in Swift package targets, the mounting one in a
   target whose manifest depends on the other. The package's gate reads that
@@ -81,7 +85,8 @@ the target and every other check are unaffected. Choose one remedy:
   removes its references, the failing one included, from DAG validation in the
   plugin and in `InnoDI-DependencyGraph`, so only the compiler checks the child
   type; see <doc:DAGValidation>. Hierarchy validation still checks a root and
-  every container a root mounts, so this does not help there.
+  every container a root mounts, so this remedy does not help a container in a
+  root's hierarchy.
 
 The Xcode plugin API does not expose Tuist's complete cross-project target
 dependency topology. The Tuist fallback therefore validates the full source DAG

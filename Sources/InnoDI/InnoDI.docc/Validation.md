@@ -46,7 +46,9 @@ The coordinated build pipeline adds:
 5. metrics and summary artifact emission
 
 The plugin validates a snapshot of the target being built and every target it
-depends on. Hierarchy validation resolves a child reference or an input type
+depends on. In a native Xcode project that snapshot holds only the built
+target, because Xcode reports no target dependencies to the plugin; see
+<doc:IntegrationGuide>. Hierarchy validation resolves a child reference or an input type
 from the target that declares it. A partial spelling such as `Cart` reaches
 that target's own nested `Checkout.Cart`, but another target's declarations
 only by their written or module-qualified path, so a nested `Shop.Cart` or
@@ -172,6 +174,12 @@ detection, `--why`, `--dependents`, and root reachability do not see such a
 construction: unless another edge reaches the child, `--unused` lists it and
 `--root-pruning roots` leaves it out. Mount the child with `@SubContainer` or
 `@SubContainerFactory` when the graph should own it.
+
+The rows that call `ChildContainer(...)` in a `@Provide` argument compile only
+when the child is declared in another module. In the parent's own module,
+Swift reports `'ChildContainer' cannot be constructed because it has no
+accessible initializers` for such a call; <doc:Provide> lists what to write
+instead.
 
 `validateDAG: false` containers are excluded from global DAG validation, but
 unsupported provider declarations and effect mismatches on explicit sibling

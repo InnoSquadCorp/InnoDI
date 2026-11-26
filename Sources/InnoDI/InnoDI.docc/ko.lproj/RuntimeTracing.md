@@ -20,7 +20,10 @@ let container = AppContainer(config: config, _innoDITrace: trace)
 
 생성된 eager, on-demand, transient, async, component, sub-container, override
 경로가 context를 전달합니다. Target mapping이 있으면 event ID는 graph와 같은
-`target::Container.member` 형태입니다. Mapping이 없으면 reflection으로 얻은
+`target::Container.member` 형태입니다. 다른 파일이나 Tuist module의 같은 이름
+컨테이너와 함께 받아들여져 graph ID가 파일로 한정된 컨테이너도 이 한정하지 않은
+형태를 유지하므로, 그 event ID는 graph와 일치하지 않고 한 target의 `fileprivate`
+동명 컨테이너는 같은 event ID를 씁니다. Mapping이 없으면 reflection으로 얻은
 module-qualified container path를 사용하며 exact graph 일치를 주장하지 않습니다.
 
 ## Event 해석

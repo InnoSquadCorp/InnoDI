@@ -64,8 +64,12 @@ framework, Swift package product 모두에 대해 비어 있으며, 빌드가 pr
 property 타입의 컨테이너를 만드는 factory 호출은
 `graph.unresolved-container-reference`로 빌드가 실패하고, 다른 target의
 component를 mount하는 root는 `hierarchy.unresolved-child-reference`로
-실패합니다. target 안의 참조와 나머지 검사는 영향을 받지 않습니다. 다음 중 하나를
-고르세요.
+실패합니다. target 안의 참조는 영향을 받지 않습니다. 다른 target의 선언을 읽는
+나머지 검사도 그 선언을 보지 못합니다. generated-qualifier shadow 검사는 다른
+target에 선언된 shadow를 컴파일러에 맡기고, 다른 target이 선언한 superclass를 둔
+class 안의
+generated site는 `generated-qualifier.inheritance-unverifiable`로 fail
+closed합니다. 다음 중 하나를 고르세요.
 
 - 두 컨테이너를 모두 Swift package target에 선언하고, mount하는 쪽은 다른 쪽에
   의존하는 target에 두세요. package의 검증은 Xcode가 package를 빌드할 때도 그
@@ -76,7 +80,8 @@ component를 mount하는 root는 `hierarchy.unresolved-child-reference`로
   참조를 포함한 그 컨테이너의 참조가 plugin과 `InnoDI-DependencyGraph`의 DAG
   검증에서 모두 빠지므로, child 타입은 컴파일러만 검사합니다.
   <doc:DAGValidation>을 보세요. hierarchy validation은 root와 root가 mount하는
-  모든 컨테이너를 계속 검사하므로, 그런 컨테이너에는 도움이 되지 않습니다.
+  모든 컨테이너를 계속 검사하므로, 이 방법은 root의 hierarchy에 속한 컨테이너에는
+  도움이 되지 않습니다.
 
 Xcode plugin API는 Tuist의 전체 교차 project target dependency topology를 제공하지
 않습니다. 따라서 Tuist fallback은 full source DAG와 declaration contract를 검증하지만,
