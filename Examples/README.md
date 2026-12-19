@@ -10,7 +10,7 @@ builds against the current sources. Public installation snippets in the
 
 Reference source:
 
-- [Sources/InnoDIExamples/main.swift](../Sources/InnoDIExamples/main.swift)
+- [Examples/SampleApp/AppContainer.swift](SampleApp/AppContainer.swift)
 
 ## Dependency Graph CLI Sample
 

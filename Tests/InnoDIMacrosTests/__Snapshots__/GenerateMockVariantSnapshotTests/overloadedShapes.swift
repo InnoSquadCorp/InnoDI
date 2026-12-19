@@ -80,8 +80,8 @@ final class FormatterMock: Formatter {
     }
     private(set) var formatUnlabeledIntWidthIntCalls: [FormatUnlabeledIntWidthIntCall] = []
     private var __innodi_formatUnlabeledIntWidthIntIsStubbed = false
-    private var __innodi_formatUnlabeledIntWidthIntResultStorage: Result<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "formatUnlabeledIntWidthIntResult"))
-    var formatUnlabeledIntWidthIntResult: Result<String, _InnoDIMockError> {
+    private var __innodi_formatUnlabeledIntWidthIntResultStorage: _InnoDIMockResult<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "formatUnlabeledIntWidthIntResult"))
+    var formatUnlabeledIntWidthIntResult: _InnoDIMockResult<String, _InnoDIMockError> {
         get {
             __innodi_formatUnlabeledIntWidthIntResultStorage
         }

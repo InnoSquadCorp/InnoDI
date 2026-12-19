@@ -12,6 +12,26 @@ package struct SemanticTypeReference: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+extension SemanticTypeReference {
+    /// The declaration path this reference names when its leading component
+    /// is read as a module name, for a root-path workspace that records no
+    /// module names: `Feature.ChildContainer` names `ChildContainer`. Returns
+    /// `nil` for a single component, or when the leading component is the
+    /// name of a type or typealias declared anywhere in the workspace, so it
+    /// cannot be a module qualifier. Callers consult it only for a reference
+    /// that resolves to nothing as written.
+    package func moduleQualifiedRemainder(
+        declaredTypeNames: Set<String>
+    ) -> String? {
+        guard components.count > 1,
+              let qualifier = components.first,
+              !declaredTypeNames.contains(qualifier) else {
+            return nil
+        }
+        return components.dropFirst().joined(separator: ".")
+    }
+}
+
 /// Collected nominal type declaration keyed by its normalized semantic path.
 package struct SemanticNominalTypeRecord: Codable, Equatable, Sendable {
     package let path: String

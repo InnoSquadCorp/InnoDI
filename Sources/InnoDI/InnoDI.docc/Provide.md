@@ -94,6 +94,15 @@ Sibling DI edges use a closed, reviewable syntax:
   members. Rewrite sibling wiring as root closure parameters. If construction
   intentionally has no DI edge, call a qualified global/static symbol.
 
+A `@Provide` argument, closure literal or not, cannot call the generated
+initializer of another container declared in the same module. Swift
+type-checks the argument before members that other macros generate are
+visible to it and reports, for example, `'ChildContainer' cannot be
+constructed because it has no accessible initializers`. Mount the child with
+`@SubContainer`, or construct it with `ChildContainer.self` and `with:`, a
+property initializer, or a static factory method declared on the child. A
+container declared in another module can be called directly.
+
 ## Rules
 
 - `factory:`, `asyncFactory:`, `Type.self`, and a property initializer are

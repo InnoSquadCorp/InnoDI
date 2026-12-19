@@ -267,7 +267,12 @@ struct App {
 - `provide.provider-unsupported-target` — `Provider<T>`가 async transient
   멤버를 가리킵니다. provider handle은 동기 방식입니다.
 - `provide.provider-eager-call` — `Provider<T>`가 construction 시점에
-  호출되어 그 의도가 무력화됐습니다.
+  호출되어 그 의도가 무력화됐습니다. 두 eager-call 검사는 factory body만
+  읽습니다. factory가 만드는 값의 initializer처럼, factory가 handle을 넘긴
+  코드가 construction 중에 그 handle을 호출하면 컴파일은 되지만 런타임에
+  `InnoDI: '<member>' was resolved through a Lazy or Provider handle while its container was still initializing`
+  메시지로 trap합니다. handle을 저장해 두고 컨테이너 initializer가 반환된 뒤에만
+  호출하세요.
 - `provide.lazy-aliased` / `provide.provider-aliased` — `Lazy<T>` /
   `Provider<T>`에 대한 `typealias`를 썼습니다. 직접 표기로 다시
   쓰세요. 매크로는 자신이 확장되는 소스만 보고, 실제 compiler는 붙은 선언만
@@ -316,6 +321,17 @@ struct App {
   plugin과 graph CLI의 full-source preflight가 같은 진단으로 차단합니다.
   full-source preflight가 없으면 accessor-local component에서 Swift 또는
   함께 적용한 companion macro의 추가 진단이 발생할 수 있습니다.
+- `container.multiple-container-macros` — 한 선언에 컨테이너 매크로가 둘
+  이상 붙었습니다. `@DIContainer`와 `@DIContainerRole`을 함께 썼거나 같은
+  매크로를 두 번 썼습니다. 컨테이너에는 정확히 하나만 씁니다. 일반 컨테이너는
+  `@DIContainer`, component·root·main actor 격리는
+  `@DIContainerRole(role: ...)` 하나만 남기고 모든 인자를 그 attribute로
+  옮기세요. 두 번째 컨테이너 attribute가 오류를 보고하고 어느 attribute도
+  코드를 생성하지 않으므로 재선언 오류가 이어지지 않습니다. fix-it은 의미가
+  바뀔 수 없을 때만 attribute를 제거합니다. 똑같이 반복된 attribute이거나,
+  다른 컨테이너 attribute 옆의 인자 없는 `@DIContainer`인 경우입니다.
+  build-validation plugin과 graph CLI의 full-source preflight도 같은
+  attribute에서 같은 오류를 fix-it 없이 보고합니다.
 - `container.unknown-dependency` — 참조된 이름이 어떤 컨테이너
   멤버에도 매핑되지 않습니다.
 - `container.dependency-cycle` — `Lazy<T>` / `Provider<T>` 간선을 포함한
@@ -362,7 +378,12 @@ struct App {
   또는 dependency member의 다른 global actor와 충돌합니다. custom actor를
   제거하거나 `mainActor` 생성을 비활성화하세요. `mainActor:` 없이 custom global
   actor를 붙인 컨테이너 타입은 그 actor의 격리를 유지합니다. <doc:DIContainer>를
-  참고하세요.
+  참고하세요. InnoDI는 attribute 이름이 `Actor`로 끝나는 경우에만 custom global
+  actor로 인식합니다. `@Session`처럼 다른 이름이면 InnoDI 진단 없이 Swift가 생성된
+  async `withOverrides` overload에서
+  `global actor 'Session'-isolated initializer 'init(...)' cannot be called from outside of the actor`를
+  보고합니다. `typealias SessionActor = Session`처럼 `Actor`로 끝나는 typealias로
+  표기하거나 actor 이름을 바꾸세요.
 - `container.mainactor-nonisolated-member` — `@Provide` 또는 `@SubContainer`
   member가 `nonisolated`로 격리를 해제해 container의 `mainActor: true`
   계약과 충돌합니다.
@@ -475,6 +496,17 @@ struct App {
   이때는 그 child input을 `@Input(.assisted)`로 바꾸고 await한 값을 factory에
   전달하세요.
 
+격리되지 않은 부모가 actor에 격리된 child를 mount하는 경우에는 InnoDI code가
+없습니다. `@SubContainer`가 child 선언을 볼 수 없기 때문입니다. Swift가 부모의
+생성 코드에서
+`call to main actor-isolated initializer 'init(...)' in a synchronous nonisolated context`
+또는
+`call to global actor '<Name>'-isolated initializer 'init(...)' in a synchronous nonisolated context`를
+보고합니다. `.transient` main actor child는 대신
+`converting non-Sendable function value to '@MainActor @Sendable (inout Child.Overrides) -> Void' may introduce data races`를
+보고할 수 있습니다. 부모를 child의 actor로 격리하거나, 그 actor에서 만든 child를
+`@Input`으로 받으세요. <doc:DIContainer>를 참고하세요.
+
 ## 그래프 단위 진단 (build plugin)
 
 - `graph.dependency-cycle` — 글로벌 DAG (component-role 그래프 전반)에서
@@ -482,15 +514,26 @@ struct App {
 - `graph.ambiguous-container-reference` — 한 이름이 여러 컨테이너에
   매칭됐습니다.
 - `graph.unresolved-container-reference` — 컨테이너 참조가 분석한 어떤
-  컨테이너로도 해석되지 않습니다.
+  컨테이너로도 해석되지 않습니다. `--root`에는 module 이름이 없으며,
+  <doc:Validation>의 컨테이너 간 edge 절에 적힌 경우에만 첫 구성 요소를
+  module로 읽습니다. 네이티브 Xcode project에서는 build plugin이 빌드하는
+  target의 source만 보므로, 다른 target이나 Swift package에 선언한 컨테이너도
+  이 코드를 냅니다. 대처 방법은 <doc:IntegrationGuide>의 빌드 플러그인 절에
+  있습니다.
 - `graph.excluded-container-reference` — 컨테이너 참조가 semantic resolver가
   지원하지 않는 형태입니다. 해당 줄에 이유가 표시됩니다.
 - `graph.duplicate-semantic-identity` — 조건 없는 두 선언이 하나의 컨테이너
-  identity를 공유합니다.
+  identity를 공유합니다. 서로 다른 파일의 file-private 동명 선언과 Xcode plugin
+  Tuist fallback의 서로 다른 module에 있는 동명 선언은 충돌하지 않습니다.
+  <doc:Validation>을 참고하세요.
 - `graph.conditional-identity-unresolved` — 한 컨테이너 identity의 선언들이
   분석이 평가할 수 없는 `#if` 분기를 통해서만 충돌합니다.
 - `graph.root-pruning-no-roots` — `--root-pruning roots`를 요청했지만
   `@DIContainerRole(role: ContainerRole.root)`를 선언한 컨테이너가 없습니다.
+- `workspace.skipped-source-link` (`--root`를 받은 build coordinator, warning) —
+  root 아래의 Swift source link가 root 밖으로 이어지거나 대상이 없어서 그 실행이
+  검증하지 않았습니다. graph CLI는 같은 link를 stderr에 출력합니다. link를
+  복구하거나 지우거나, 대상을 소유한 package를 검증하세요.
 
 ## SwiftUI 진단
 
@@ -582,16 +625,21 @@ struct App {
   custom global actor가 붙어 있습니다. 생성되는 mounting conformance는
   nonisolated이므로 그 actor에 격리된 initializer로는 충족할 수 없습니다.
   actor를 제거하거나, main-actor 격리에는 `mainActor: true`를 쓰거나, local
-  또는 root role을 사용하세요.
+  또는 root role을 사용하세요. `container.mainactor-conflict`와 마찬가지로 이름이
+  `Actor`로 끝나는 actor만 인식합니다.
 - `hierarchy-root.requires-container` — legacy `@DIHierarchyRoot`는 지원되는
   root `@DIContainerRole` 타입으로 이주해야 합니다.
 
 build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증합니다.
 
 - `hierarchy.unresolved-child-reference` — child 타입이 알려진 컨테이너로
-  해석되지 않습니다.
+  해석되지 않습니다. 네이티브 Xcode project에서는 다른 target이나 Swift
+  package에 선언한 component도 여기에 해당합니다. <doc:IntegrationGuide>의
+  빌드 플러그인 절을 보세요.
 - `hierarchy.ambiguous-child-reference` — child 타입이 둘 이상의 컨테이너로
-  해석됩니다.
+  해석됩니다. `fileprivate`으로 선언했거나 `private`·`fileprivate` 타입 안에
+  둔 file-private child는 parent와 같은 파일에서는 동명 컨테이너보다 우선하고,
+  다른 파일에서는 후보가 아닙니다.
 - `hierarchy.child-not-in-workspace` (warning) — child의 컨테이너 기록이 없어
   그 edge의 교차 module 검사를 건너뜁니다.
 - `hierarchy.child-not-component` — edge가 module을 넘지만 child가
@@ -634,9 +682,10 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
   protocol의 availability를 넘는 requirement 자체의 platform `@available`,
   `inout`과 nonescaping closure parameter, parameter pack, `rethrows`, generic
   typed `throws`, `Sendable` protocol의 generic requirement, opaque `some` 타입이
-  여기에 해당합니다. 메시지에는 최대 다섯 개의 member가 해당하는 경우 이유와
-  함께 표시되며, 매크로는 mock을 생성하지 않습니다. 그런 mock은 직접
-  작성하세요.
+  여기에 해당합니다. 메시지에는 최대 다섯 개의 member가 한 줄로, 해당하는
+  경우 이유와 함께 표시됩니다. `#if` 블록은 첫 requirement와 조건으로
+  표시됩니다(예: `debugOnly (inside #if DEBUG)`). 매크로는 mock을 생성하지
+  않습니다. 그런 mock은 직접 작성하세요.
 
 지원하는 member 형태와 생성 storage layout은 <doc:AutoMock>을 참고하세요.
 
@@ -649,6 +698,132 @@ build plugin은 module을 넘는 `@SubContainer` edge를 다음 code로 검증�
 - `swiftui.preview-with-container-missing-parameter` —
   `#PreviewWithContainer` body closure가 macro가 전달하는 container
   파라미터를 선언하지 않았습니다.
+
+## Doctor·migration 도구 진단
+
+`InnoDI-Doctor`와 `InnoDI-Migrate`는 이 코드를 `InnoDI.` 접두사 없이
+출력합니다. Doctor는 각 코드를 `[ERROR]` 또는 `[WARNING]` 뒤에 코드와
+경로(경로가 없는 코드는 `<workspace>`)를 붙여 출력하고, schema-v3 JSON
+보고서에는 `diagnostics[].id`로 남깁니다. Doctor는 healthy 보고서면 `0`, 진단이나
+`--apply` 뒤에도 남은 migration 변경, 실패했거나 확인되지 않은 build가 있으면
+`1`, 보고서 대신 `Error:` 줄을 출력하고 멈추면 `2`, 잘못된 옵션이면 `64`로
+종료합니다. `2`는 Swift source link(오류가 그 link를 알려 줍니다), 읽을 수 없거나
+UTF-8로 해석할 수 없는 source, 실패한 `--apply` 쓰기 같은 경우입니다. plugin 검사와 그래프 검사는 SwiftPM이 컴파일하지 않는 DocC
+catalog(`*.docc` 디렉터리)의 Swift 파일과, `InnoDI-Migrate`도 건너뛰는 nested
+Git repository를 제외합니다.
+
+- `doctor.package-manifest.missing` (error) — root에 읽을 수 있는
+  `Package.swift`나 `Tuist/Package.swift`가 없고 Tuist `Workspace.swift`나
+  `Project.swift`도 없거나(`Tuist.swift`만으로는 해당하지 않습니다), Doctor가
+  고른 manifest가 UTF-8이 아닙니다. Swift package나 Tuist workspace root에서
+  Doctor를 실행하세요.
+- `doctor.toolchain.minimum` (error) — `swift-tools-version` 줄이나 Tuist
+  `swiftVersion`·`SWIFT_VERSION` 값이 Swift 6.2보다 낮습니다. InnoDI를 도입하기
+  전에 의도적으로 올리세요.
+- `doctor.toolchain.unknown` (error) — 그 선언이 없거나 Doctor가 버전을 읽을 수
+  없습니다. `Package.swift`나 `Tuist.swift`에 Swift 6.2 이상을 선언하세요.
+- `doctor.analysis.empty-scope` (warning) — migration 검사가 root 아래에서 Swift
+  파일을 찾지 못했습니다. Doctor는 분석하지 않은 root를 healthy로 보지
+  않습니다. `--root`와 target source 경로를 확인하세요.
+- `doctor.plugin.missing` (warning) — `@DIContainer`나 `@DIContainerRole`
+  source를 가진 target이 리터럴 `plugins:` 배열에 `InnoDIDAGValidationPlugin`을
+  넣지 않았습니다. 경로는 그 target을 선언한 manifest이며, nested package 안의
+  컨테이너라면 그 package의 `Package.swift`입니다. 그 target에 plugin을
+  붙이세요.
+- `doctor.plugin.analysis-incomplete` (error) — Doctor가 컨테이너 source를 가진
+  target이나 그 target의 plugin 연결을 증명할 수 없습니다. 리터럴 target
+  `name:`·`path:`가 source를 덮지 않거나, 두 target이 똑같이 덮거나, `plugins:`
+  인자가 리터럴 배열이 아니거나, root나 nested package의 `Package.swift`를 읽을
+  수 없거나, root가 Doctor가 target 매핑을 읽지 않는 Tuist workspace인 경우입니다.
+  남은 예제처럼 어떤 target도 선언하지 않은 디렉터리는 path를 계산하는 target과
+  똑같이 보입니다. source에 target을 선언하거나, 아무것도 빌드하지 않으면
+  지우세요. 그 밖에는 target의 plugin을 직접 확인하세요.
+- `doctor.graph.incomplete` (warning) — 두 선언이 한 컨테이너 identity를
+  공유하는 등의 이유로 Doctor가 검사하는 source의 provider
+  그래프를 만들지 못해서 `--apply`에 대해 `unchanged`를 주장하지 않습니다.
+  해당 target에 `InnoDI-DependencyGraph`를 실행하고 preflight 진단을
+  확인하세요.
+
+Doctor는 검사하는 source의 provider cycle에 `container.dependency-cycle`
+(error)을, 아래의 차단 `migrate.*` 진단은 각각 error로 보고합니다.
+
+`InnoDI-Migrate`는 차단 진단을 표준 오류에 `[<code>] <path>: <message>`로
+출력하고 `--report` JSON의 `diagnostics`에 남깁니다. 차단 진단이 있으면 첫
+쓰기 전에 멈춥니다. `--check`와 `--write`는 `2`로 종료하고, `--report`는 상태
+`blocked`를 보고하며 `2`로 종료합니다. 다음 두 코드는 작업을 막지 않고
+기록합니다.
+
+- `migrate.source-update` — 실행이 바꿀 파일(`--check`의 `MIGRATE` 줄, 이때
+  `1`로 종료)이나 바꾼 파일(`--write`의 `MIGRATED` 줄)입니다. `--report` JSON의
+  각 `changes` 항목의 `code`이기도 합니다. 변경을 검토한 뒤 `--write`를
+  실행하세요.
+- `migrate.preserved-source` — 도구가 다시 쓴 source 옆에
+  `.innodi-migrate-recovery-<name>-<UUID>`로 남긴 밀려난 파일을 알려 주는
+  `RECOVERY` 줄입니다. `InnoDI-Doctor --apply`도 같은 줄을 출력합니다. editor를
+  닫은 뒤 검토하고 더 필요 없는 사본만 지우세요.
+
+각 변경은 파일을 다시 쓴 규칙을 `rules:` 뒤에 나열하고, `--report` JSON은
+`changes[].rules`에 나열합니다.
+
+- `migrate.feature-root` — 4.3: `@DIFeatureRoot`가
+  `@SubContainer(featureRoot:)`로 옮겨집니다.
+- `migrate.concrete-argument` — 5.0: 제거된 `concrete:` 인자를 지웁니다.
+- `migrate.container-role` — 6.0: `@DIContainer(root:mainActor:)` 옵션과
+  `@DIComponent`·`@DIHierarchyRoot` marker가 `@DIContainerRole`이 됩니다.
+- `migrate.input-attribute` — 6.0: `@Provide(.input)`이 `@Input`이 됩니다.
+- `migrate.parent-key-path` — 7.0: 이름 있는 root를 쓴 parent key path가
+  `\Self.member`가 됩니다.
+- `migrate.swiftui-import` — 7.0: `InnoDISwiftUI`의 SwiftUI re-export에 기대던
+  파일이 SwiftUI를 직접 import합니다.
+
+다음 진단은 모든 쓰기를 막습니다.
+
+- `migrate.parse-error` — root 아래의 source가 올바른 Swift가 아닙니다. 고친 뒤
+  다시 실행하세요.
+- `migrate.output-parse-error` — 다시 쓴 결과가 올바른 Swift가 아니게 됩니다.
+  `InnoDI-Migrate`의 결함이므로 그 파일과 함께 보고하고 그 파일은 직접
+  변환하세요.
+- `migrate.unqualified-ownership-ambiguous` — module 한정자 없는 InnoDI 이름
+  attribute가 파일이 import하거나 root가 선언한 다른 module의 것일 수
+  있습니다. <doc:MigrationGuide>대로 module 한정자를 붙이거나, 그런 attribute를
+  선언하지 않는 module이면 `--trust-module <name>`을 넘기세요.
+- `migrate.rewrite-target-ambiguous` — 다시 쓴 결과가 `Input`,
+  `DIContainerRole`, `ContainerRole`을 써야 하는데, scan한 source나 import가 같은
+  이름의 다른 선언을 가집니다. `@InnoDI.Provide(.input)`이나
+  `@InnoDI.DIContainer`로 쓰거나 그 선언의 이름을 바꾸세요.
+- `migrate.legacy-form-unsupported` — attribute 목록의 `#if` 절 안이나 macro
+  인자처럼 rewrite가 닿지 않는 곳에 legacy 표기가 있습니다. 직접 변환하세요.
+- `migrate.input-argument-unsupported` — `@Provide(.input)`의 인자 목록에 주석이나
+  `escaping:` 외의 label 있는 인자가 있습니다. 직접 `@Input`으로 바꾸세요.
+- `migrate.concrete-argument-unsupported` — `concrete:` 인자가 주석 없는 `true`나
+  `false` 리터럴이 아닙니다. 직접 지우세요.
+- `migrate.concrete-placement-ambiguous` — 직접적인 `@DIContainer` member가 아닌
+  곳에 `@Provide(concrete:)`가 남아 있습니다. member로 옮기거나 인자를 직접
+  지우세요.
+- `migrate.feature-root-ambiguous` — 4.3 rewrite가 옮길 수 없는
+  `@DIFeatureRoot`가 남아 있습니다. 직접 `@SubContainer(featureRoot:)`로
+  옮기세요.
+- `migrate.parent-key-path-unsupported` — `@SubContainer`나
+  `@SubContainerFactory`의 parent key path에 중첩 구성 요소처럼 member 하나를
+  가리키지 않는 표기가 있거나, `\Parent.member` 같은 이름 있는 root 안에 주석이
+  있습니다. 각각 `\Self.member`로 쓰세요.
+- `migrate.container-role-duplicate` — 한 컨테이너에 `@DIComponent`나
+  `@DIHierarchyRoot` marker가 두 개 있습니다. 중복을 지우세요.
+- `migrate.container-role-conflict` — 한 컨테이너가 component와 root로 동시에
+  표시됐습니다. 하나만 고르세요.
+- `migrate.container-option-comment` — legacy 컨테이너 옵션 안이나 rewrite가
+  지우는 marker에 주석이 있습니다. 그 선언은 직접 변환하세요.
+- `migrate.container-option-nonliteral` — `root:`나 `mainActor:`가 `true`나
+  `false` 리터럴이 아닙니다. 리터럴을 쓰거나 선언을 직접 변환하세요.
+- `migrate.swiftui-import-access-ambiguous` — 파일에 필요한 SwiftUI import의
+  access를 source만으로 고를 수 없습니다.
+  `--swiftui-import-access <internal|package|public>`을 넘기고, 이후의
+  `--check`와 `InnoDI-Doctor`에도 같은 선택을 넘기세요. <doc:MigrationGuide>를
+  참고하세요.
+
+쓰기를 시작한 뒤 실행 중 source가 바뀌거나 쓰기가 실패한 `--write`는 `Error:`
+한 줄을 출력하고 `2`로 종료합니다. 그 줄은 파일, 앞선 쓰기의 rollback 여부,
+남겨 둔 모든 recovery 파일을 알려 줍니다.
 
 ## 내부 진단
 

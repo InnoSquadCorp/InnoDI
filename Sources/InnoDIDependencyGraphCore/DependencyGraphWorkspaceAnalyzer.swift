@@ -127,7 +127,7 @@ private struct DependencyGraphDiagnosticCollection {
     let identityCollisions: [DependencyGraphIdentityCollision]
 }
 
-private struct DependencyGraphIdentityCollision: Hashable, Sendable {
+struct DependencyGraphIdentityCollision: Hashable, Sendable {
     let id: String
     let declarations: [ContainerDeclarationOccurrence]
 
@@ -161,7 +161,11 @@ private func collectDependencyGraphWithDiagnostics(
         )
     }
 
-    let collisions = containerIdentityCollisions(collector.declarationOccurrences)
+    // Root-path identities name the declaring file, so only declarations of
+    // one file can share an identity, and those never coexist.
+    let collisions = settleContainerIdentities(
+        collector.declarationOccurrences
+    ).collisions
     guard collisions.isEmpty else {
         return identityPreflightCollection(collisions)
     }
@@ -191,10 +195,36 @@ private func collectDependencyGraphWithDiagnostics(
     let containerIDsBySemanticPathEligible = Dictionary(grouping: eligibleNodes, by: { $0.semanticPath })
         .mapValues { group in group.map(\.id).sorted() }
 
-    let usageCollector = ContainerUsageCollector(
+    let eligibleContainerIDsBySemanticPath = validateDAG
+        ? containerIDsBySemanticPathEligible
+        : containerIDsBySemanticPathAll
+    let workspaceResolver = GraphContainerResolver.legacy(
         allContainerIDsBySemanticPath: containerIDsBySemanticPathAll,
-        eligibleContainerIDsBySemanticPath: validateDAG ? containerIDsBySemanticPathEligible : containerIDsBySemanticPathAll,
+        eligibleContainerIDsBySemanticPath: eligibleContainerIDsBySemanticPath,
         semanticResolver: semanticResolver
+    )
+    let visibility = GraphContainerVisibilityIndex(
+        nodes: nodes,
+        declarations: collector.declarationOccurrences,
+        validateDAG: validateDAG
+    )
+    let moduleQualifiedResolution = rootModuleQualifiedResolution(
+        allContainerIDsBySemanticPath: containerIDsBySemanticPathAll,
+        eligibleContainerIDsBySemanticPath: eligibleContainerIDsBySemanticPath,
+        declaredTypeNames: collector.declaredTypeNames
+    )
+    let resolverForFile: (String) -> GraphContainerResolver = { file in
+        visibility.resolver(
+            wrapping: workspaceResolver,
+            referencingFile: file,
+            moduleScope: nil,
+            imports: .empty,
+            moduleQualifiedResolution: moduleQualifiedResolution
+        )
+    }
+
+    let usageCollector = ContainerUsageCollector(
+        resolverForFile: resolverForFile
     )
     for sourceFile in snapshot.files {
         usageCollector.walkFile(relativePath: sourceFile.relativePath, tree: sourceFile.syntax)
@@ -204,15 +234,6 @@ private func collectDependencyGraphWithDiagnostics(
     var resolvedContainerBindings: [String: [DependencyGraphProvider.ContainerBinding]] = [:]
     var ownershipSemanticIssues: [SemanticContainerReferenceIssue] = []
     var ownershipFallbackMatchedReferences: [String] = []
-    let ownershipEligibleContainerIDsBySemanticPath = validateDAG
-        ? containerIDsBySemanticPathEligible
-        : containerIDsBySemanticPathAll
-    let ownershipResolver = GraphContainerResolver.legacy(
-        allContainerIDsBySemanticPath: containerIDsBySemanticPathAll,
-        eligibleContainerIDsBySemanticPath:
-            ownershipEligibleContainerIDsBySemanticPath,
-        semanticResolver: semanticResolver
-    )
     for reference in collector.subContainerReferences {
         guard let childReference = reference.childReference else {
             ownershipSemanticIssues.append(
@@ -231,7 +252,7 @@ private func collectDependencyGraphWithDiagnostics(
         guard let resolvedID = resolveContainerReferenceID(
             reference: childReference,
             sourceID: reference.parentID,
-            resolver: ownershipResolver,
+            resolver: resolverForFile(reference.sourceFile),
             semanticIssues: &ownershipSemanticIssues,
             fallbackMatchedReferences: &ownershipFallbackMatchedReferences
         ) else {
@@ -288,6 +309,84 @@ private func collectTargetScopedDependencyGraphWithDiagnostics(
     manifest: WorkspaceAnalysisManifest,
     validateDAG: Bool
 ) -> DependencyGraphDiagnosticCollection {
+    struct CollectedFile {
+        let sourceFile: WorkspaceSourceFile
+        let targetID: WorkspaceTargetID
+        let sourceImports: TargetAwareSourceImports
+        var collector: ContainerCollector
+    }
+    func collect(
+        _ sourceFile: WorkspaceSourceFile,
+        targetID: WorkspaceTargetID,
+        fileQualifiedPaths: Set<String>
+    ) -> ContainerCollector {
+        let collector = ContainerCollector(
+            moduleIdentity: targetID.rawValue
+        )
+        collector.walkFile(
+            relativePath: sourceFile.sourceIdentity,
+            tree: sourceFile.syntax,
+            sourceFilePath: sourceFile.filePath,
+            fileQualifiedPaths: fileQualifiedPaths
+        )
+        return collector
+    }
+
+    var collectedFiles: [CollectedFile] = []
+    for sourceFile in snapshot.files.sorted(by: {
+        $0.sourceIdentity < $1.sourceIdentity
+    }) {
+        guard let targetID = sourceFile.targetID else {
+            continue
+        }
+        collectedFiles.append(
+            CollectedFile(
+                sourceFile: sourceFile,
+                targetID: targetID,
+                sourceImports: targetAwareSourceImports(in: sourceFile.syntax),
+                collector: collect(
+                    sourceFile,
+                    targetID: targetID,
+                    fileQualifiedPaths: []
+                )
+            )
+        )
+    }
+
+    let moduleScopeBySourceFile = Dictionary(
+        collectedFiles.compactMap { file in
+            file.sourceFile.moduleScope.map {
+                (file.sourceFile.sourceIdentity, $0)
+            }
+        },
+        uniquingKeysWith: { first, _ in first }
+    )
+    let settledIdentities = settleContainerIdentities(
+        collectedFiles.flatMap(\.collector.declarationOccurrences),
+        moduleScopeBySourceFile: moduleScopeBySourceFile
+    )
+    let identityCollisions = settledIdentities.collisions
+    guard identityCollisions.isEmpty else {
+        return identityPreflightCollection(identityCollisions)
+    }
+    // Namesakes Swift lets coexist take file-qualified identities. Walk
+    // their files again so every collected ID uses that form.
+    let fileQualifiedPathsBySourceFile =
+        settledIdentities.fileQualifiedPathsBySourceFile
+    for index in collectedFiles.indices {
+        let file = collectedFiles[index]
+        guard let paths = fileQualifiedPathsBySourceFile[
+            file.sourceFile.sourceIdentity
+        ] else {
+            continue
+        }
+        collectedFiles[index].collector = collect(
+            file.sourceFile,
+            targetID: file.targetID,
+            fileQualifiedPaths: paths
+        )
+    }
+
     var collectedSources: [TargetScopedCollectedSource] = []
     var rawNodesByTargetID: [
         WorkspaceTargetID: [DependencyGraphNode]
@@ -298,23 +397,11 @@ private func collectTargetScopedDependencyGraphWithDiagnostics(
     var exportedImportsByTargetID: [
         WorkspaceTargetID: TargetAwareSourceImports
     ] = [:]
-    var declarationOccurrences: [ContainerDeclarationOccurrence] = []
-
-    for sourceFile in snapshot.files.sorted(by: {
-        $0.sourceIdentity < $1.sourceIdentity
-    }) {
-        guard let targetID = sourceFile.targetID else {
-            continue
-        }
-        let sourceImports = targetAwareSourceImports(in: sourceFile.syntax)
-        let collector = ContainerCollector(
-            moduleIdentity: targetID.rawValue
-        )
-        collector.walkFile(
-            relativePath: sourceFile.sourceIdentity,
-            tree: sourceFile.syntax,
-            sourceFilePath: sourceFile.filePath
-        )
+    for file in collectedFiles {
+        let sourceFile = file.sourceFile
+        let targetID = file.targetID
+        let sourceImports = file.sourceImports
+        let collector = file.collector
         let aliases = collector.typeAliases.map {
             TargetAwareContainerAlias(
                 record: $0,
@@ -325,7 +412,6 @@ private func collectTargetScopedDependencyGraphWithDiagnostics(
         rawNodesByTargetID[targetID, default: []].append(
             contentsOf: collector.nodes
         )
-        declarationOccurrences.append(contentsOf: collector.declarationOccurrences)
         aliasesByTargetID[targetID, default: []].append(
             contentsOf: aliases
         )
@@ -344,11 +430,6 @@ private func collectTargetScopedDependencyGraphWithDiagnostics(
                 providers: collector.providers
             )
         )
-    }
-
-    let identityCollisions = containerIdentityCollisions(declarationOccurrences)
-    guard identityCollisions.isEmpty else {
-        return identityPreflightCollection(identityCollisions)
     }
 
     let nodesByTargetID = rawNodesByTargetID.mapValues(normalizeNodes)
@@ -370,23 +451,41 @@ private func collectTargetScopedDependencyGraphWithDiagnostics(
         exportedImportsByTargetID: exportedImportsByTargetID,
         validateDAG: validateDAG
     )
+    let visibility = GraphContainerVisibilityIndex(
+        nodes: nodes,
+        declarations: collectedFiles.flatMap(
+            \.collector.declarationOccurrences
+        ),
+        moduleScopeBySourceFile: moduleScopeBySourceFile,
+        validateDAG: validateDAG
+    )
     var edges: [DependencyGraphEdge] = []
     var semanticIssues: [SemanticContainerReferenceIssue] = []
     var resolvedContainerBindings: [String: [DependencyGraphProvider.ContainerBinding]] = [:]
     let allCollectedProviders = collectedSources.flatMap(\.providers)
 
     for collectedSource in collectedSources {
-        let resolver = resolutionIndex.resolver(
-            from: collectedSource.targetID,
-            sourceImports: collectedSource.sourceImports
+        let sourceIdentity = collectedSource.sourceFile.sourceIdentity
+        let resolver = visibility.resolver(
+            wrapping: resolutionIndex.resolver(
+                from: collectedSource.targetID,
+                sourceImports: collectedSource.sourceImports
+            ),
+            referencingFile: sourceIdentity,
+            moduleScope: collectedSource.sourceFile.moduleScope,
+            imports: collectedSource.sourceImports.merging(
+                exportedImportsByTargetID[collectedSource.targetID] ?? .empty
+            )
         )
         let usageCollector = ContainerUsageCollector(
             referenceResolver: resolver,
             moduleIdentity: collectedSource.targetID.rawValue
         )
         usageCollector.walkFile(
-            relativePath: collectedSource.sourceFile.sourceIdentity,
-            tree: collectedSource.sourceFile.syntax
+            relativePath: sourceIdentity,
+            tree: collectedSource.sourceFile.syntax,
+            fileQualifiedPaths:
+                fileQualifiedPathsBySourceFile[sourceIdentity] ?? []
         )
         edges.append(contentsOf: usageCollector.edges)
         edges.append(contentsOf: collectedSource.multibindingContributions.map {
@@ -621,7 +720,10 @@ private func validateDependencyGraph(
         )
     }
 
-    let labelsByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0.displayName) })
+    let labelsByID = Dictionary(
+        nodes.map { ($0.id, $0.displayName) },
+        uniquingKeysWith: { first, _ in first }
+    )
     var lines: [String] = ["DAG validation failed."]
 
     if let failure = identityCollisionFailure(identityCollisions) {
@@ -716,28 +818,6 @@ private func identityPreflightCollection(
         semanticIssues: [],
         identityCollisions: collisions
     )
-}
-
-private func containerIdentityCollisions(
-    _ declarations: [ContainerDeclarationOccurrence]
-) -> [DependencyGraphIdentityCollision] {
-    Dictionary(grouping: declarations, by: \.containerID)
-        .compactMap { id, occurrences -> DependencyGraphIdentityCollision? in
-            guard occurrences.count > 1 else { return nil }
-            return DependencyGraphIdentityCollision(
-                id: id,
-                declarations: occurrences.sorted { lhs, rhs in
-                    if lhs.source.path != rhs.source.path {
-                        return lhs.source.path < rhs.source.path
-                    }
-                    if lhs.source.line != rhs.source.line {
-                        return lhs.source.line < rhs.source.line
-                    }
-                    return lhs.source.column < rhs.source.column
-                }
-            )
-        }
-        .sorted { $0.id < $1.id }
 }
 
 private func identityCollisionFailure(

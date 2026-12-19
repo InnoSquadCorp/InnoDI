@@ -584,3 +584,139 @@ struct DIAsyncOwnerTests {
         #expect(weakAdmission == nil)
     }
 }
+
+/// A dependant scope whose operation awaits a dependency scope. When that read
+/// fails, the dependant's operation holds before it returns, so the dependant
+/// stays running in the window between its dependency's cancellation and its
+/// own recorded outcome. A second generation reads the dependency and returns.
+private final class CancelRetryChain: Sendable {
+    let dependencyOperation = OwnerCancellableOperation()
+    let dependantObservedFailure = OwnerTestSignal()
+    let dependantRelease = OwnerTestSignal()
+    let dependency: DIAsyncScope<Int>
+    let dependant: DIAsyncScope<Int>
+    let plan: DIAsyncPreparationPlan
+    let owner: _InnoDIAsyncOwner
+
+    init() throws {
+        let admission = _InnoDIAsyncAdmission()
+        let operation = dependencyOperation
+        let observed = dependantObservedFailure
+        let release = dependantRelease
+        let dependency = DIAsyncScope<Int>(providerID: "dependency", admission: admission) {
+            await operation.run()
+        }
+        let dependant = DIAsyncScope<Int>(providerID: "dependant", admission: admission) {
+            do {
+                return try await dependency.value() + 1
+            } catch {
+                await observed.open()
+                await release.wait()
+                throw error
+            }
+        }
+        let nodes: [DIAsyncPreparationNode] = [
+            .init(provider: dependency),
+            .init(provider: dependant, dependencies: ["dependency"]),
+        ]
+        self.dependency = dependency
+        self.dependant = dependant
+        plan = try DIAsyncPreparationPlan(nodes: nodes)
+        owner = try _InnoDIAsyncOwner(admission: admission, nodes: nodes)
+    }
+
+    func startBoth() async throws {
+        _ = try await dependency.start()
+        _ = try await dependant.start()
+        await dependencyOperation.started.wait()
+    }
+
+    func cancelDependency(throughOwner: Bool) async {
+        if throughOwner {
+            await owner.withCancellation { [dependency] in await dependency.cancel() }
+        } else {
+            await dependency.cancel()
+        }
+    }
+
+    func prepareDependant(throughOwner: Bool) async throws -> DIAsyncPreparationReport {
+        throughOwner ? try await owner.prepare(["dependant"]) : try await plan.prepare(["dependant"])
+    }
+
+    func retryDependant(throughOwner: Bool) async throws -> DIAsyncPreparationReport {
+        throughOwner ? try await owner.retry(["dependant"]) : try await plan.retry(["dependant"])
+    }
+
+    func finish() async {
+        await dependantRelease.open()
+        await dependencyOperation.release.open()
+        await owner.close()
+    }
+
+    static func status(
+        _ providerID: String,
+        _ generation: Int,
+        _ state: DIAsyncProviderStatus.State
+    ) -> DIAsyncProviderStatus {
+        DIAsyncProviderStatus(providerID: providerID, generation: generation, state: state)
+    }
+}
+
+@Suite("Cancel followed by retry", .timeLimit(.minutes(1)))
+struct DIAsyncCancelThenRetryTests {
+    @Test("Retry right after cancel rejects a dependant that still awaits the cancelled provider",
+          arguments: [true, false])
+    func retryRejectsUnsettledDependant(throughOwner: Bool) async throws {
+        let chain = try CancelRetryChain()
+        try await chain.startBoth()
+        await chain.cancelDependency(throughOwner: throughOwner)
+        // Cancel returns after the scope it cancelled has left running.
+        #expect(await chain.dependency.status() == CancelRetryChain.status("dependency", 0, .cancelled))
+
+        // The dependant was not cancelled. Its construction has observed the
+        // cancelled read and has not returned, so the dependant is running.
+        await chain.dependantObservedFailure.wait()
+        #expect(await chain.dependant.status() == CancelRetryChain.status("dependant", 0, .running))
+        let snapshot = try await chain.prepareDependant(throughOwner: throughOwner)
+        #expect(snapshot.entries.map(\.disposition) == [.cancelled, .blocked])
+        #expect(snapshot.entries.map(\.status.state) == [.cancelled, .running])
+
+        await #expect(throws: DIAsyncPreparationPlanError.retryWhileRunning(providerID: "dependant")) {
+            _ = try await chain.retryDependant(throughOwner: throughOwner)
+        }
+        // The rejection changed nothing.
+        #expect(await chain.dependency.status() == CancelRetryChain.status("dependency", 0, .cancelled))
+        #expect(await chain.dependant.status() == CancelRetryChain.status("dependant", 0, .running))
+
+        // Awaiting the dependant's own outcome settles it as cancelled.
+        await chain.dependantRelease.open()
+        await #expect(throws: CancellationError.self) { _ = try await chain.dependant.value() }
+        #expect(await chain.dependant.status() == CancelRetryChain.status("dependant", 0, .cancelled))
+
+        let report = try await chain.retryDependant(throughOwner: throughOwner)
+        #expect(report.isReady)
+        #expect(report.entries.map(\.status.generation) == [1, 1])
+        #expect(try await chain.dependant.value() == 9)
+        await chain.finish()
+    }
+
+    @Test("Cancelling the dependant in the same call settles it, so retry succeeds")
+    func cancellingDependantTooSettlesBoth() async throws {
+        let chain = try CancelRetryChain()
+        try await chain.startBoth()
+        // The dependant cannot settle on its own while its operation is held,
+        // so its turn in this body always finds it running.
+        await chain.owner.withCancellation { [dependency = chain.dependency, dependant = chain.dependant] in
+            await dependency.cancel()
+            await dependant.cancel()
+        }
+        #expect(await chain.dependency.status() == CancelRetryChain.status("dependency", 0, .cancelled))
+        #expect(await chain.dependant.status() == CancelRetryChain.status("dependant", 0, .cancelled))
+
+        let report = try await chain.owner.retry(["dependant"])
+        #expect(report.isReady)
+        #expect(report.entries.map(\.status.generation) == [1, 1])
+        #expect(try await chain.dependant.value() == 9)
+        await chain.finish()
+    }
+}

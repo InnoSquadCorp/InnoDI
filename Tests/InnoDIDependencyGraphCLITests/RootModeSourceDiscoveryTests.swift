@@ -248,7 +248,7 @@ struct RootModeSourceDiscoveryTests {
         #expect(try discoverWorkspaceSources(rootPath: root.path).externalSourceLinks.isEmpty)
     }
 
-    @Test("Control: links to outside directories and dangling links are not reported")
+    @Test("Control: links to outside directories are not reported as external")
     func externalNonSourceLinksAreNotReported() throws {
         let root = try makeDiscoveryRoot()
         let outside = try makeDiscoveryRoot()
@@ -271,6 +271,146 @@ struct RootModeSourceDiscoveryTests {
 
         #expect(discovery.relativePaths == ["Sources/App/App.swift"])
         #expect(discovery.externalSourceLinks.isEmpty)
+        // A missing destination is reported as dangling, wherever it points.
+        #expect(
+            discovery.danglingSourceLinks.map(\.relativePath)
+                == ["Sources/App/Dangling.swift"]
+        )
+    }
+
+    // MARK: Dangling Swift source link
+
+    /// Foundation strips `/private` only from paths that exist, so a dangling
+    /// link used to disappear under a temporary-directory root and fail
+    /// loading (exit 1) under any other root. Both roots now report it.
+    @Test(
+        "A dangling source link is named on stderr under every root; output and exit code are unchanged",
+        arguments: DiscoveryRootLocation.allCases
+    )
+    func danglingSymlinkIsReported(location: DiscoveryRootLocation) throws {
+        let root = try location.makeRoot()
+        let control = try location.makeRoot()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: control)
+        }
+        for tree in [root, control] {
+            try write(Self.appContainer, to: tree, "Sources/App/App.swift")
+            try write(
+                "import InnoDI\ntypealias LazyInt = Lazy<Int>\n",
+                to: tree,
+                "Sources/Shared/Aliases.swift"
+            )
+            // Control link inside the root: analyzed once, at its real path.
+            try FileManager.default.createSymbolicLink(
+                atPath: tree.appendingPathComponent("Sources/App/Aliases.swift").path,
+                withDestinationPath: "../Shared/Aliases.swift"
+            )
+        }
+        try FileManager.default.createSymbolicLink(
+            atPath: root.appendingPathComponent("Sources/App/Dangling.swift").path,
+            withDestinationPath: "Missing.swift"
+        )
+
+        let discovery = try discoverWorkspaceSources(rootPath: root.path)
+        #expect(
+            discovery.relativePaths
+                == ["Sources/App/App.swift", "Sources/Shared/Aliases.swift"]
+        )
+        #expect(discovery.externalSourceLinks.isEmpty)
+        #expect(discovery.danglingSourceLinks.count == 1)
+        let link = try #require(discovery.danglingSourceLinks.first)
+        #expect(link.relativePath == "Sources/App/Dangling.swift")
+        #expect(link.destinationPath.hasPrefix("/"))
+        #expect(link.destinationPath.hasSuffix("/Sources/App/Missing.swift"))
+        let expectedWarning = "warning: skipped 'Sources/App/Dangling.swift': "
+            + "the symbolic link's destination '\(link.destinationPath)' does "
+            + "not exist, so it is not analyzed."
+        #expect(link.warningMessage == expectedWarning)
+
+        let snapshot = try loadWorkspaceSourceSnapshot(rootPath: root.path)
+        #expect(snapshot.files.map(\.relativePath) == discovery.relativePaths)
+        #expect(snapshot.danglingSourceLinks == discovery.danglingSourceLinks)
+        #expect(snapshot.skippedSourceLinkWarnings == [expectedWarning])
+        // `InnoDI-DeferredAliasScan` prints the same warnings and scans the
+        // linked alias file once.
+        #expect(
+            scanDeferredWrapperAliases(in: snapshot).map(\.relativePath)
+                == ["Sources/Shared/Aliases.swift"]
+        )
+        #expect(
+            try loadWorkspaceSourceSnapshot(rootPath: control.path)
+                .skippedSourceLinkWarnings.isEmpty
+        )
+
+        for arguments in [["--validate-dag"], ["--root-pruning", "all"]] {
+            let result = try runCLI(["--root", root.path] + arguments)
+            let controlResult = try runCLI(["--root", control.path] + arguments)
+
+            #expect(result.exitCode == 0)
+            #expect(controlResult.exitCode == 0)
+            #expect(result.stdout == controlResult.stdout)
+            #expect(controlResult.stderr.isEmpty)
+            #expect(result.stderr == expectedWarning + "\n")
+        }
+    }
+
+    @Test("External and dangling link warnings are ordered by link location")
+    func skippedLinkWarningsAreOrdered() throws {
+        let root = try makeDiscoveryRoot()
+        let outside = try makeDiscoveryRoot()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try write(Self.appContainer, to: root, "Sources/App/App.swift")
+        try write(Self.externalContainer, to: outside, "Ext.swift")
+        try FileManager.default.createSymbolicLink(
+            atPath: root.appendingPathComponent("Sources/App/B-External.swift").path,
+            withDestinationPath: outside.appendingPathComponent("Ext.swift").path
+        )
+        for name in ["A-Dangling.swift", "C-Dangling.swift"] {
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent("Sources/App/\(name)").path,
+                withDestinationPath: outside.appendingPathComponent("Missing.swift").path
+            )
+        }
+
+        let snapshot = try loadWorkspaceSourceSnapshot(rootPath: root.path)
+
+        #expect(snapshot.files.map(\.relativePath) == ["Sources/App/App.swift"])
+        #expect(
+            snapshot.skippedSourceLinkWarnings.map {
+                $0.split(separator: "'")[1]
+            } == [
+                "Sources/App/A-Dangling.swift",
+                "Sources/App/B-External.swift",
+                "Sources/App/C-Dangling.swift",
+            ]
+        )
+    }
+}
+
+/// Where a discovery test root lives. The temporary directory resolves below
+/// `/private` on macOS; the package's `.build` directory normally does not.
+enum DiscoveryRootLocation: String, CaseIterable, CustomTestStringConvertible {
+    case temporaryDirectory
+    case packageBuildDirectory
+
+    var testDescription: String { rawValue }
+
+    func makeRoot() throws -> URL {
+        switch self {
+        case .temporaryDirectory:
+            return try makeDiscoveryRoot()
+        case .packageBuildDirectory:
+            let url = packageRootURL()
+                .appendingPathComponent(".build", isDirectory: true)
+                .appendingPathComponent("innodi-root-discovery-tests", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
     }
 }
 

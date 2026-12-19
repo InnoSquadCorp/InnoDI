@@ -61,8 +61,11 @@ extension WorkspaceAnalysisManifest {
         let canonicalTargets = targets
             .map { $0.normalized() }
             .sorted { $0.id < $1.id }
+        // The duplicate-ID check above keeps every key unique; never trap
+        // on a hand-edited manifest if that check is ever reordered.
         let canonicalTargetsByID = Dictionary(
-            uniqueKeysWithValues: canonicalTargets.map { ($0.id, $0) }
+            canonicalTargets.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         let primaryRoleTargets = canonicalTargets.filter {
             $0.role == .primary
@@ -371,9 +374,8 @@ private func targetDependencyCycle(
     targets: [WorkspaceAnalysisTarget]
 ) -> [WorkspaceTargetID]? {
     let dependenciesByTarget = Dictionary(
-        uniqueKeysWithValues: targets.map {
-            ($0.id, $0.directDependencyTargetIDs)
-        }
+        targets.map { ($0.id, $0.directDependencyTargetIDs) },
+        uniquingKeysWith: { first, _ in first }
     )
     var completed = Set<WorkspaceTargetID>()
     var activePath: [WorkspaceTargetID] = []

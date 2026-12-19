@@ -144,9 +144,15 @@ func mockStorableTypeSpelling(_ type: TypeSyntax) -> String {
 /// several lines, or with comments, keeps its tokens; single-line types keep
 /// their exact spelling.
 func mockSingleLineTypeSpelling(_ type: TypeSyntax) -> String {
+    mockSingleLineSpelling(type)
+}
+
+/// A one-line spelling of `node` for string literals and diagnostics, built
+/// like ``mockSingleLineTypeSpelling(_:)``.
+func mockSingleLineSpelling(_ node: some SyntaxProtocol) -> String {
     var text = ""
     var previous: TokenSyntax?
-    for token in type.trimmed.tokens(viewMode: .sourceAccurate) {
+    for token in node.trimmed.tokens(viewMode: .sourceAccurate) {
         if let previous {
             let gap = previous.trailingTrivia + token.leadingTrivia
             let isPlain = gap.allSatisfy {

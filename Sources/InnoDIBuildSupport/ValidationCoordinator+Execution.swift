@@ -136,7 +136,22 @@ struct ValidationLockedRunExecutor<Runner: ValidationCommandRunning> {
     func acquireAndExecute(
         recoveredStaleLock: Bool
     ) throws -> ValidationExecutionOutcome? {
-        guard let lockDescriptor = try acquireLock(at: paths.lock) else {
+        // A run with another signature may have pruned this directory since
+        // the coordinator created it: the prune held the lock while it moved
+        // the directory away, so a missing directory means no holder, not an
+        // error. Recreate it; a prune that moves it again between these two
+        // calls is contention, retried like a held lock.
+        try FileManager.default.createDirectory(
+            at: paths.directory,
+            withIntermediateDirectories: true
+        )
+        let acquiredDescriptor: Int32?
+        do {
+            acquiredDescriptor = try acquireLock(at: paths.lock)
+        } catch let error as POSIXLockError where error.code == ENOENT {
+            acquiredDescriptor = nil
+        }
+        guard let lockDescriptor = acquiredDescriptor else {
             return nil
         }
         return try execute(
@@ -203,10 +218,15 @@ struct ValidationLockedRunExecutor<Runner: ValidationCommandRunning> {
         let customInitStartTime = validationNow()
         let workspaceSnapshot: WorkspaceSourceSnapshot
         if let analysisManifest {
-            workspaceSnapshot = try loadWorkspaceSourceSnapshot(
-                validated: analysisManifest,
-                reusingParsedSources: signatureCollectionOutput.parsedSources,
-                capturedSourceBytes: signatureCollectionOutput.capturedSourceBytes
+            // The Tuist fallback lists the workspace's `Project.swift` files
+            // so their captured bytes are part of the signature; they assign
+            // each source its module and are not validated as sources.
+            workspaceSnapshot = TuistFallbackModuleScopes.assign(
+                to: try loadWorkspaceSourceSnapshot(
+                    validated: analysisManifest,
+                    reusingParsedSources: signatureCollectionOutput.parsedSources,
+                    capturedSourceBytes: signatureCollectionOutput.capturedSourceBytes
+                )
             )
         } else {
             workspaceSnapshot = try loadWorkspaceSourceSnapshot(
@@ -241,7 +261,11 @@ struct ValidationLockedRunExecutor<Runner: ValidationCommandRunning> {
                 dagValidationMilliseconds: pipelineResult.dagMilliseconds
             ),
             reasonCodes: pipelineResult.reasonCodes,
-            issues: pipelineResult.issues + aliasReport.issues,
+            issues: pipelineResult.issues + aliasReport.issues
+                + SkippedSourceLinkIssues.issues(
+                    external: signatureCollectionOutput.externalSourceLinks,
+                    dangling: signatureCollectionOutput.danglingSourceLinks
+                ),
             sourceContentSignature: signatureCollectionOutput.sourceContentSignature,
             resultSignature: validationResultSignature(pipelineResult.result)
         )

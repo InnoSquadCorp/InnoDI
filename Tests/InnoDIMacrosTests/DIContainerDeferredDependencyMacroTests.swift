@@ -10,6 +10,34 @@ import Testing
 @testable import InnoDIMacros
 
 extension DIContainerMacroTests {
+    /// The syntactic eager-call checks see only the factory body. A factory
+    /// that hands its handle to an initializer that calls it compiles, and the
+    /// generated cell traps at runtime. Its message must name the member and
+    /// the fix instead of blaming InnoDI.
+    @Test("A handle resolved during construction traps with the member name and the fix")
+    func earlyDeferredResolutionTrapNamesMember() {
+        let result = expandMacroSource(
+            """
+            @DIContainer
+            struct Garage {
+                @Provide(.shared, factory: { (engine: Lazy<Engine>) in Car(engine: engine) })
+                var car: Car
+                @Provide(.shared, factory: Engine())
+                var engine: Engine
+            }
+            """,
+            macros: Self.macros
+        )
+        #expect(result.diagnostics.isEmpty, Comment(rawValue: "\(result.diagnostics)"))
+        #expect(result.expansion.contains(
+            #"let _innoDILazyCell_engine = _InnoDIDeferredCell<Engine>(member: "engine")"#
+        ), Comment(rawValue: result.expansion))
+        #expect(result.expansion.contains(
+            #"return InnoDI._innoDITrap("InnoDI: '\(member)' was resolved through a Lazy or Provider handle while its container was still initializing, before '\(member)' was available. Store the handle and call it only after the container's initializer returns, not in a factory or in code that a factory runs, such as the initializer of the value it constructs.")"#
+        ), Comment(rawValue: result.expansion))
+        #expect(!result.expansion.contains("codegen invariant violated"))
+    }
+
     @Test("Async construction starts only after detached deferred targets are bound")
     func asyncConstructionFollowsDeferredBinding() throws {
         let result = expandMacroSource(

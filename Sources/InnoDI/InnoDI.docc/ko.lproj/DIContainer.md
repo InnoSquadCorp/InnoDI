@@ -38,6 +38,11 @@ build-validation plugin과 dependency-graph CLI가 전체 source tree를 scan해
 )
 ```
 
+컨테이너에는 두 매크로 중 정확히 하나만 붙입니다. 일반 컨테이너는
+`@DIContainer`, role이나 main actor 격리가 필요하면 `@DIContainerRole`을 씁니다.
+둘을 함께 쓰거나 같은 매크로를 두 번 쓰면
+`container.multiple-container-macros`가 보고되고 아무것도 생성되지 않습니다.
+
 ## 생성 표면
 
 `@DIContainer`는 다음을 합성합니다.
@@ -59,11 +64,23 @@ actor의 격리를 유지합니다. async `withOverrides` overload는
 `nonisolated(nonsending)`이 되는 대신 타입의 actor를 이어받으므로
 `nonisolated(nonsending)` operation closure도 그 actor에서 실행됩니다. actor 밖의
 호출자는 `await`로 컨테이너 member에 접근합니다. 중첩된 `@AssistedFactory`는 직접
-actor를 지정하지 않는 한 같은 actor를 받습니다. 이 attribute는
-`container.mainactor-conflict`와 마찬가지로 `…Actor`로 끝나는 이름으로 인식하므로,
-다른 이름의 global actor는 여전히 생성 코드에서 실패합니다. component-role
-컨테이너에는 custom global actor를 쓸 수 없습니다
+actor를 지정하지 않는 한 같은 actor를 받습니다. component-role 컨테이너에는
+custom global actor를 쓸 수 없습니다
 (`component.custom-global-actor-unsupported`).
+
+InnoDI는 custom global actor를 표기로만 인식합니다.
+`container.mainactor-conflict`와 마찬가지로 attribute 이름이 `Actor`로 끝나야
+합니다. 문법만으로는 global actor attribute와 다른 attribute를 구별할 수 없으므로,
+`@Session`처럼 다른 이름의 global actor를 붙인 컨테이너는 일반 컨테이너로
+취급됩니다. 그러면 Swift가 생성된 async `withOverrides` overload를
+`global actor 'Session'-isolated initializer 'init(...)' cannot be called from outside of the actor`로,
+중첩된 `@AssistedFactory`를
+`call to global actor 'Session'-isolated initializer 'init(...)' in a synchronous nonisolated context`로,
+component role은 `component.custom-global-actor-unsupported` 대신
+`conformance of '...' to protocol '_InnoDIComponentMountable' crosses into global actor 'Session'-isolated code`로
+거부합니다. 이런 actor는 `typealias SessionActor = Session`처럼 이름이 `Actor`로
+끝나는 typealias를 선언해 `@SessionActor @DIContainer`로 쓰거나 actor 이름을
+바꾸세요.
 
 관리 멤버가 없는 경우까지 지원되는 모든 컨테이너가 전체 overrides scaffolding을
 생성합니다. 사용자가 nested `Overrides` 타입을 직접 선언하는 것은
@@ -102,6 +119,46 @@ factory와 property initializer는 opaque한 zero-edge source이며 sibling memb
 격리된 initializer를 호출해 compiler가 거부합니다. Provider 프로퍼티의
 `nonisolated(nonsending)`만으로 이 생성 경계를 고칠 수는 없습니다.
 현재 지원하는 방법은 명시적인 actor 선언이며, 빌드 설정을 자동 감지하는 것은 아닙니다.
+
+## actor에 격리된 child mount
+
+부모는 각 `@SubContainer` child를 동기적으로 만듭니다. `.shared` child는 부모의
+initializer에서, `.transient` child는 동기 builder에서 만듭니다. child가
+`@DIContainerRole(role: ContainerRole.local, mainActor: true)`,
+`@MainActor @DIContainer`, 또는 `@SessionActor @DIContainer` 같은 custom global
+actor로 격리되어 있는데 부모는 격리되어 있지 않으면, Swift가 부모의 생성 코드를
+거부합니다.
+
+- main actor child:
+  `call to main actor-isolated initializer 'init(...)' in a synchronous nonisolated context`
+- custom global actor child:
+  `call to global actor 'SessionActor'-isolated initializer 'init(...)' in a synchronous nonisolated context`
+- `.transient` main actor child:
+  `converting non-Sendable function value to '@MainActor @Sendable (inout Child.Overrides) -> Void' may introduce data races`
+
+`@SubContainer`는 child 선언을 볼 수 없으므로 InnoDI 자체 진단은 없습니다.
+부모를 child와 같은 actor로, child와 같은 표기로 격리하세요.
+
+<!-- innodi:compile-library -->
+```swift
+import InnoDI
+
+@DIContainerRole(role: ContainerRole.local, mainActor: true)
+struct SettingsContainer {
+    @Input var userID: String
+}
+
+@DIContainerRole(role: ContainerRole.local, mainActor: true)
+struct AccountContainer {
+    @Input var userID: String
+
+    @SubContainer(scope: .shared, with: [\Self.userID])
+    var settings: SettingsContainer
+}
+```
+
+부모를 격리하지 않으려면 child를 `@Input`으로 받고, child의 actor에서 실행되는
+호출자가 child를 만들게 하세요.
 
 ## 파라미터
 

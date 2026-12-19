@@ -18,6 +18,10 @@ struct PendingSubContainerReference {
     /// and disambiguation when the same type name appears under multiple
     /// namespaces).
     let parentSemanticPath: String
+    /// Identity of the file that declares the parent: the relative path in
+    /// root-path analysis, the target-qualified source identity otherwise.
+    /// Resolution uses it to prefer a file-private namesake in that file.
+    let sourceFile: String
     /// Parent member name (e.g. `feature`) — threaded into the edge label
     /// so "owns" edges are readable in the graph.
     let memberName: String
@@ -52,6 +56,12 @@ struct ContainerDeclarationOccurrence: Hashable, Sendable {
     let containerID: String
     let source: DependencyGraphProvider.SourceLocation
     let isConditional: Bool
+    /// Identity of the declaring file, as passed to `walkFile`.
+    let sourceFile: String
+    let semanticPath: String
+    /// The declaration or an enclosing type is `private` or `fileprivate`,
+    /// so Swift confines the name to the declaring file.
+    let isFileScoped: Bool
 }
 
 final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
@@ -64,12 +74,20 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
     var subContainerReferences: [PendingSubContainerReference] = []
     var multibindingContributions: [PendingMultibindingContribution] = []
     var providers: [DependencyGraphProvider] = []
+    /// Simple names of every type and typealias the walked files declare, at
+    /// any nesting level. Root-path analysis uses them to tell a module
+    /// qualifier from an enclosing type.
+    var declaredTypeNames: Set<String> = []
 
     private let moduleIdentity: String?
     private var currentRelativeFilePath: String = ""
     private var sourceLocationConverter: SourceLocationConverter?
     private var currentDiagnosticFilePath: String = ""
     private var conditionalCompilationDepth = 0
+    private var fileQualifiedPaths: Set<String> = []
+    /// Parallel to `declarationPath`: whether each enclosing declaration is
+    /// `private` or `fileprivate`.
+    private var fileScopeStack: [Bool] = []
     var declarationPath: [String] = []
 
     override init(viewMode: SyntaxTreeViewMode = .sourceAccurate) {
@@ -99,7 +117,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
     }
 
     override func visitPost(_ node: StructDeclSyntax) {
-        _ = endDeclarationContext()
+        endContainerDeclarationContext()
     }
 
     override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -107,7 +125,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
     }
 
     override func visitPost(_ node: ClassDeclSyntax) {
-        _ = endDeclarationContext()
+        endContainerDeclarationContext()
     }
 
     override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -115,7 +133,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
     }
 
     override func visitPost(_ node: ActorDeclSyntax) {
-        _ = endDeclarationContext()
+        endContainerDeclarationContext()
     }
 
     override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -123,10 +141,16 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
     }
 
     override func visitPost(_ node: EnumDeclSyntax) {
-        _ = endDeclarationContext()
+        endContainerDeclarationContext()
+    }
+
+    override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
+        declaredTypeNames.insert(node.name.text)
+        return .visitChildren
     }
 
     override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
+        declaredTypeNames.insert(node.name.text)
         guard let target = normalizedSemanticTypeReference(node.initializer.value) else {
             return .skipChildren
         }
@@ -144,12 +168,18 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
         return .skipChildren
     }
 
+    /// - Parameter fileQualifiedPaths: Declaration paths in this file whose
+    ///   target-scoped identity is shared by a declaration Swift lets coexist,
+    ///   so they take the file-qualified form (see `GraphIdentity`).
     func walkFile(
         relativePath: String,
         tree: SourceFileSyntax,
-        sourceFilePath: String? = nil
+        sourceFilePath: String? = nil,
+        fileQualifiedPaths: Set<String> = []
     ) {
         currentRelativeFilePath = relativePath
+        self.fileQualifiedPaths = fileQualifiedPaths
+        fileScopeStack.removeAll(keepingCapacity: true)
         currentDiagnosticFilePath = sourceFilePath ?? relativePath
         conditionalCompilationDepth = 0
         sourceLocationConverter = SourceLocationConverter(
@@ -162,8 +192,15 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
 
     private func visitContainerDeclaration(_ node: some DeclGroupSyntax, name: String) -> SyntaxVisitorContinueKind {
         beginDeclarationContext(named: name)
+        fileScopeStack.append(modifiersLimitDeclarationToFile(node.modifiers))
+        declaredTypeNames.insert(name)
         collectIfContainer(node, displayName: name)
         return .visitChildren
+    }
+
+    private func endContainerDeclarationContext() {
+        _ = fileScopeStack.popLast()
+        _ = endDeclarationContext()
     }
 
     private func collectIfContainer(_ node: some DeclGroupSyntax, displayName: String) {
@@ -173,7 +210,8 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
         let parentID = GraphIdentity.makeContainerID(
             fileRelativePath: currentRelativeFilePath,
             declarationPath: declarationPath,
-            moduleIdentity: moduleIdentity
+            moduleIdentity: moduleIdentity,
+            qualifiesByFile: fileQualifiedPaths.contains(semanticPath)
         )
 
         var requiredInputs: [String] = []
@@ -245,6 +283,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
                     PendingSubContainerReference(
                         parentID: parentID,
                         parentSemanticPath: semanticPath,
+                        sourceFile: currentRelativeFilePath,
                         memberName: pattern.identifier.text,
                         childDisplayName: childType,
                         childReference: normalizedSemanticTypeReference(typeAnnotation.type),
@@ -283,6 +322,7 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
                     PendingSubContainerReference(
                         parentID: parentID,
                         parentSemanticPath: semanticPath,
+                        sourceFile: currentRelativeFilePath,
                         memberName: pattern.identifier.text,
                         childDisplayName: childType.trimmedDescription,
                         childReference: normalizedSemanticTypeReference(
@@ -462,7 +502,10 @@ final class ContainerCollector: SyntaxVisitor, DeclarationPathTracking {
                     line: location?.line ?? 1,
                     column: location?.column ?? 1
                 ),
-                isConditional: conditionalCompilationDepth > 0
+                isConditional: conditionalCompilationDepth > 0,
+                sourceFile: currentRelativeFilePath,
+                semanticPath: semanticPath,
+                isFileScoped: fileScopeStack.contains(true)
             )
         )
         nodes.append(

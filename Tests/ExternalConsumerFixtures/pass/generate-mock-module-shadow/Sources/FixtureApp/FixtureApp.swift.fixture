@@ -37,6 +37,7 @@ struct FixtureApp {
     @MainActor
     static func main() async {
         let _: ShadowKit.Swift = .init()
+        let _: ShadowKit.Result<Int> = .value(1)
         let mock = GreeterMock()
         mock.greetReturnValue = "Hello"
         precondition(mock.greet(name: "InnoDI") == "Hello")

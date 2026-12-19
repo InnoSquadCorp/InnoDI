@@ -16,12 +16,39 @@ enum TuistModuleGraphProvider {
         collector.walk(syntax)
         return collector.modules
     }
+
+    /// Targets whose `sources:` argument is a string literal or an array of
+    /// string literals. A target that omits `sources:`, or spells any element
+    /// another way (`.glob(_:excluding:)`, a helper, a variable), is left
+    /// out: its files cannot be told apart from its excluded paths.
+    static func explicitSourceTargets(
+        from manifestURL: URL,
+        syntax: SourceFileSyntax
+    ) -> [TuistExplicitSourceTarget] {
+        let collector = TuistManifestCollector(manifestURL: manifestURL)
+        collector.walk(syntax)
+        return collector.explicitSourceTargets
+    }
+}
+
+/// A Tuist target with a literal source list; see
+/// `TuistModuleGraphProvider.explicitSourceTargets(from:syntax:)`.
+struct TuistExplicitSourceTarget: Equatable, Sendable {
+    /// Same form as the hierarchy module graph's Tuist module IDs.
+    let moduleID: String
+    let name: String
+    /// `productName:` when it is a string literal, otherwise `name`.
+    let productName: String
+    /// The literal globs, relative to `manifestDirectoryURL`.
+    let sourceGlobs: [String]
+    let manifestDirectoryURL: URL
 }
 
 private final class TuistManifestCollector: SyntaxVisitor {
     private let manifestDirectoryURL: URL
     private let manifestPath: String
     private(set) var modules: [WorkspaceModuleRecord] = []
+    private(set) var explicitSourceTargets: [TuistExplicitSourceTarget] = []
 
     init(manifestURL: URL) {
         manifestDirectoryURL = manifestURL.deletingLastPathComponent()
@@ -57,13 +84,30 @@ private final class TuistManifestCollector: SyntaxVisitor {
                 normalizeGlobPath($0, baseURL: manifestDirectoryURL)
             }
 
+        let moduleID = workspaceModuleID(
+            buildSystem: "tuist",
+            manifestPath: manifestPath,
+            targetName: name
+        )
+        if let literalSources = literalSourceGlobs(
+            labeledExpression("sources", in: node.arguments)
+        ) {
+            explicitSourceTargets.append(
+                TuistExplicitSourceTarget(
+                    moduleID: moduleID,
+                    name: name,
+                    productName: labeledStringArgument(
+                        "productName",
+                        in: node.arguments
+                    ) ?? name,
+                    sourceGlobs: literalSources,
+                    manifestDirectoryURL: manifestDirectoryURL
+                )
+            )
+        }
         modules.append(
             WorkspaceModuleRecord(
-                moduleID: workspaceModuleID(
-                    buildSystem: "tuist",
-                    manifestPath: manifestPath,
-                    targetName: name
-                ),
+                moduleID: moduleID,
                 name: name,
                 manifestPath: manifestPath,
                 packageDisplayName: nil,
@@ -76,6 +120,38 @@ private final class TuistManifestCollector: SyntaxVisitor {
         )
         return .skipChildren
     }
+}
+
+/// `"Sources/**"` or `["A/**", "B/**"]`; `nil` for anything else.
+private func literalSourceGlobs(_ expression: ExprSyntax?) -> [String]? {
+    guard let expression else {
+        return nil
+    }
+    if let literal = plainStringLiteral(expression) {
+        return [literal]
+    }
+    guard let array = expression.as(ArrayExprSyntax.self),
+          !array.elements.isEmpty else {
+        return nil
+    }
+    var globs: [String] = []
+    for element in array.elements {
+        guard let literal = plainStringLiteral(element.expression) else {
+            return nil
+        }
+        globs.append(literal)
+    }
+    return globs
+}
+
+private func plainStringLiteral(_ expression: ExprSyntax) -> String? {
+    guard let literal = expression.as(StringLiteralExprSyntax.self),
+          literal.segments.count == 1,
+          let segment = literal.segments.first?.as(StringSegmentSyntax.self)
+    else {
+        return nil
+    }
+    return segment.content.text
 }
 
 private func parseTuistDependencyRefs(

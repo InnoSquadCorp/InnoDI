@@ -69,17 +69,42 @@ struct GraphContainerResolution {
 
 struct GraphContainerResolver {
     private let resolution: (SemanticTypeReference) -> GraphContainerResolution
+    private let moduleQualifiedResolution:
+        ((SemanticTypeReference) -> GraphContainerResolution?)?
 
+    /// - Parameter moduleQualifiedResolution: A last resort for a reference
+    ///   the collector reports when it stays unresolved. Root-path analysis
+    ///   uses it to read a leading component as a module name; see
+    ///   `rootModuleQualifiedResolution`.
     init(
-        resolution: @escaping (SemanticTypeReference) -> GraphContainerResolution
+        resolution: @escaping (SemanticTypeReference) -> GraphContainerResolution,
+        moduleQualifiedResolution:
+            ((SemanticTypeReference) -> GraphContainerResolution?)? = nil
     ) {
         self.resolution = resolution
+        self.moduleQualifiedResolution = moduleQualifiedResolution
     }
 
     func resolve(
         _ reference: SemanticTypeReference
     ) -> GraphContainerResolution {
         resolution(reference)
+    }
+
+    /// Resolution for a reference that is reported when it does not resolve:
+    /// an ownership child type, a call the collector already decided to
+    /// record, or a deferred `...Container` wrapper argument. Only these
+    /// consult the module-qualifier fallback, so a spelling that records
+    /// nothing today never gains an edge or a diagnostic from it.
+    func resolveReported(
+        _ reference: SemanticTypeReference
+    ) -> GraphContainerResolution {
+        let resolution = resolution(reference)
+        guard resolution.state == .unresolved,
+              let fallback = moduleQualifiedResolution?(reference) else {
+            return resolution
+        }
+        return fallback
     }
 
     static func legacy(
@@ -135,7 +160,7 @@ func resolveContainerReferenceID(
     semanticIssues: inout [SemanticContainerReferenceIssue],
     fallbackMatchedReferences: inout [String]
 ) -> String? {
-    let resolution = resolver.resolve(reference)
+    let resolution = resolver.resolveReported(reference)
 
     switch resolution.state {
     case .resolved:
@@ -209,13 +234,15 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
         let containerID: String?
     }
 
-    let referenceResolver: GraphContainerResolver
+    private let resolverForFile: (String) -> GraphContainerResolver
+    private(set) var referenceResolver: GraphContainerResolver
     var edges: [DependencyGraphEdge] = []
     var semanticIssues: [SemanticContainerReferenceIssue] = []
     var fallbackMatchedReferences: [String] = []
 
     private let moduleIdentity: String?
     private var currentRelativeFilePath: String = ""
+    private var fileQualifiedPaths: Set<String> = []
     var declarationPath: [String] = []
     private var activeDeclarations: [DeclarationEntry] = []
 
@@ -226,11 +253,13 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
         viewMode: SyntaxTreeViewMode = .sourceAccurate
     ) {
         moduleIdentity = nil
-        self.referenceResolver = .legacy(
+        let resolver = GraphContainerResolver.legacy(
             allContainerIDsBySemanticPath: allContainerIDsBySemanticPath,
             eligibleContainerIDsBySemanticPath: eligibleContainerIDsBySemanticPath,
             semanticResolver: semanticResolver
         )
+        self.referenceResolver = resolver
+        self.resolverForFile = { _ in resolver }
         super.init(viewMode: viewMode)
     }
 
@@ -241,6 +270,19 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
     ) {
         self.moduleIdentity = moduleIdentity
         self.referenceResolver = referenceResolver
+        self.resolverForFile = { _ in referenceResolver }
+        super.init(viewMode: viewMode)
+    }
+
+    /// Resolves each walked file's references with its own resolver, so a
+    /// file-private namesake in that file can win.
+    init(
+        resolverForFile: @escaping (String) -> GraphContainerResolver,
+        viewMode: SyntaxTreeViewMode = .sourceAccurate
+    ) {
+        self.moduleIdentity = nil
+        self.resolverForFile = resolverForFile
+        self.referenceResolver = resolverForFile("")
         super.init(viewMode: viewMode)
     }
 
@@ -308,8 +350,16 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
         return .visitChildren
     }
 
-    func walkFile(relativePath: String, tree: SourceFileSyntax) {
+    /// - Parameter fileQualifiedPaths: The same set the declaration
+    ///   collector used for this file, so container identities match.
+    func walkFile(
+        relativePath: String,
+        tree: SourceFileSyntax,
+        fileQualifiedPaths: Set<String> = []
+    ) {
         currentRelativeFilePath = relativePath
+        self.fileQualifiedPaths = fileQualifiedPaths
+        referenceResolver = resolverForFile(relativePath)
         declarationPath.removeAll(keepingCapacity: true)
         activeDeclarations.removeAll(keepingCapacity: true)
         walk(tree)
@@ -342,7 +392,10 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
             ? GraphIdentity.makeContainerID(
                 fileRelativePath: currentRelativeFilePath,
                 declarationPath: declarationPath,
-                moduleIdentity: moduleIdentity
+                moduleIdentity: moduleIdentity,
+                qualifiesByFile: fileQualifiedPaths.contains(
+                    declarationPath.joined(separator: ".")
+                )
             )
             : nil
         activeDeclarations.append(
@@ -448,6 +501,33 @@ final class ContainerUsageCollector: SyntaxVisitor, DeclarationPathTracking {
         case .unresolved:
             guard reference.components.last?.hasSuffix("Container") == true else {
                 return nil
+            }
+
+            // The reference is reported from here on, so a module-qualified
+            // spelling may resolve; several candidates keep the ambiguity
+            // diagnostic instead of the unresolved one.
+            let reported = referenceResolver.resolveReported(reference)
+            switch reported.state {
+            case .resolved where reported.eligibleCandidateIDs.count == 1:
+                return reported.eligibleCandidateIDs[0]
+            case .resolved, .ambiguous:
+                guard reported.eligibleCandidateIDs.count > 1 else {
+                    return nil
+                }
+                semanticIssues.append(
+                    SemanticContainerReferenceIssue(
+                        sourceID: sourceID,
+                        destinationDisplayName: reference.displayPath,
+                        state: .ambiguous,
+                        destinationCandidates: reported.eligibleCandidateIDs,
+                        excludedReason: nil,
+                        aliasExpansionTrace: reported.aliasExpansionTrace,
+                        usedSuffixFallback: reported.usedSuffixFallback
+                    )
+                )
+                return nil
+            case .excluded, .unresolved:
+                break
             }
 
             semanticIssues.append(

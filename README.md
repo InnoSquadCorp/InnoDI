@@ -793,9 +793,23 @@ top-level directories (such as `.build` and `.git`), build and dependency
 output (`Derived`, `DerivedData`, `SourcePackages`, `Tuist/Dependencies`,
 `Pods`, `Carthage`), and Xcode project and workspace bundles. A file reached
 through a symbolic link is analyzed once, at its real path; a Swift source
-link that resolves outside the root is not analyzed and is named in a stderr
-warning. See [Global DAG Validation](Sources/InnoDI/InnoDI.docc/Validation.md#global-dag-validation)
+link that resolves outside the root, or whose destination does not exist, is
+not analyzed and is named in a stderr warning. See [Global DAG Validation](Sources/InnoDI/InnoDI.docc/Validation.md#global-dag-validation)
 for the full list.
+
+The graph reads edges between containers from syntax, as it reads sibling
+edges. `@SubContainer`, `@SubContainerFactory`, a `Lazy<T>` or `Provider<T>`
+factory parameter, and a call that names the child container type inside a
+`@Provide` argument record an edge. `Type.self` with `with:`, a property
+initializer, `.init(...)`, and a static factory method construct a child
+without one, so cycle detection, `--unused`, and root pruning do not see that
+construction. [Container Edges](Sources/InnoDI/InnoDI.docc/Validation.md#container-edges)
+has the full table, including where `--root`, which has no module names,
+reads `Feature.ChildContainer` as a module-qualified container. File-private
+containers with one name in different files, and same-named containers in
+different Tuist modules of the Xcode plugin's snapshot, are separate
+containers; [Build Validation](Sources/InnoDI/InnoDI.docc/Validation.md#build-validation)
+describes their identities.
 
 Explain graph inclusion, inspect reverse impact, and find containers outside
 every explicit root:
@@ -840,7 +854,10 @@ a generated container's `_innoDITrace:` argument.
 Generated eager, on-demand, transient, async, override, cache-hit, and wait
 paths now emit automatically. `providerID` matches schema-v6 graph IDs when
 the runtime module has a target mapping; otherwise it falls back to the
-reflected module-qualified container path. `ownerID` separates container
+reflected module-qualified container path. A container whose graph ID is
+file-qualified, because a same-named container in another file or Tuist module
+is accepted beside it, keeps the unqualified form in its events, so those IDs
+do not match the graph. `ownerID` separates container
 instances, `generation` separates rebuilds, and `instanceID` joins a start to
 its terminal/cache/wait events. Wait events also name the related provider and
 instance. InnoDI never introspects tasks started inside a service factory.
@@ -860,7 +877,10 @@ plugin arrays, so a comment, string, or another target's plugin cannot hide a
 missing attachment. A literal `path: "."` target owns the sources at the
 package root. A container in a nested package, a directory with its own
 `Package.swift`, is checked against that package's manifest, and nested Git
-repositories are skipped as `InnoDI-Migrate` skips them. Dynamic manifests and
+repositories are skipped as `InnoDI-Migrate` skips them. Swift files in a DocC
+catalog (`*.docc`), which SwiftPM does not compile, are not target sources. The
+plugin check and the provider-graph check, which reports
+`container.dependency-cycle`, judge the same sources. Dynamic manifests and
 Tuist target mappings remain explicitly incomplete instead of being reported
 healthy. Pass the same `--trust-module <name>` options you give
 `InnoDI-Migrate` when the migration check reports
@@ -948,7 +968,7 @@ install the skill in an AI tool.
 - [Examples/README.md](Examples/README.md)
 - [Examples/SwiftUIExample](Examples/SwiftUIExample)
 - [Examples/PreviewInjectionExample](Examples/PreviewInjectionExample)
-- [Sources/InnoDIExamples/main.swift](Sources/InnoDIExamples/main.swift)
+- [Examples/SampleApp](Examples/SampleApp)
 - [InnoSample](https://github.com/InnoSquadCorp/InnoSample): a multi-module
   Tuist app that combines InnoDI with InnoFlow, InnoNetwork, and InnoRouter
 

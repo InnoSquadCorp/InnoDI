@@ -141,6 +141,42 @@ struct CustomActorFactoryParentContainer {
     var session: CustomActorAssistedContainer.AssistedFactory
 }
 
+/// InnoDI recognizes a custom global actor only by an attribute name that ends
+/// in `Actor`. A global actor named otherwise is spelled through a `…Actor`
+/// typealias, the workaround `DIContainer.md` documents.
+@globalActor
+actor CustomContainerTestSession {
+    static let shared = CustomContainerTestSession()
+}
+
+typealias CustomContainerTestSessionActor = CustomContainerTestSession
+
+@CustomContainerTestSessionActor
+@DIContainer
+struct CustomActorAliasSpelledContainer {
+    @Input var seed: Int
+    @Input(.assisted) var request: Int
+
+    @Provide(.shared, factory: { (seed: Int) in seed + 1 })
+    var plus: Int
+
+    @AssistedFactory(
+        CustomActorAliasSpelledContainer.self,
+        static: [\CustomActorAliasSpelledContainer.seed],
+        assisted: [\CustomActorAliasSpelledContainer.request]
+    )
+    struct AssistedFactory {}
+}
+
+/// A nonisolated parent cannot construct an actor-isolated child through
+/// `@SubContainer`. Taking the child as an `@Input` built on its actor is the
+/// documented alternative to isolating the parent.
+@DIContainer
+struct PlainParentOfIsolatedInputChild {
+    @Input var label: String
+    @Input var child: CustomActorInputOnlyContainer
+}
+
 @Suite("Custom global actor containers")
 struct CustomGlobalActorContainerRuntimeTests {
     @CustomContainerTestActor
@@ -198,6 +234,38 @@ struct CustomGlobalActorContainerRuntimeTests {
             return try await container.lazyValue
         }
         #expect([sync, syncThrows, async, asyncThrows] == [1, 2, 3, 21])
+    }
+
+    @Test("A …Actor typealias isolates a container to a differently named global actor")
+    func aliasSpelledGlobalActor() async {
+        let plus = await CustomActorAliasSpelledContainer.withOverrides(
+            seed: 1,
+            request: 2
+        ) { _ in } operation: { container async in
+            CustomContainerTestSession.shared.preconditionIsolated()
+            return await container.plus
+        }
+        #expect(plus == 2)
+
+        let assisted = await makeAliasSpelledAssisted()
+        #expect(assisted == 4)
+    }
+
+    @CustomContainerTestSession
+    private func makeAliasSpelledAssisted() -> Int {
+        let factory = CustomActorAliasSpelledContainer.AssistedFactory(seed: 3)
+        return factory(request: 9).plus
+    }
+
+    @CustomContainerTestActor
+    @Test("A plain parent takes an actor-isolated child as an input")
+    func plainParentTakesIsolatedChildAsInput() {
+        let parent = PlainParentOfIsolatedInputChild(
+            label: "feature",
+            child: CustomActorInputOnlyContainer(seed: 8)
+        )
+        #expect(parent.label == "feature")
+        #expect(parent.child.seed == 8)
     }
 
     @Test("Async withOverrides hops a nonisolated caller onto the actor")

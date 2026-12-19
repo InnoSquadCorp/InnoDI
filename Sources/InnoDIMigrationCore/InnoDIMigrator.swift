@@ -263,12 +263,19 @@ public struct InnoDIMigrator {
                         rollbackFailures.append("\(written.path): \(migrationErrorDescription(error))")
                     }
                 }
-                let rollbackNote = rollbackFailures.isEmpty
-                    ? "All earlier writes were rolled back."
-                    : "Rollback also failed for: \(rollbackFailures.joined(separator: ", "))."
+                let rollbackNote = if writtenChanges.isEmpty {
+                    "No earlier file was written."
+                } else if rollbackFailures.isEmpty {
+                    "All earlier writes were rolled back."
+                } else {
+                    "Rollback also failed for: \(rollbackFailures.joined(separator: ", "))."
+                }
+                let recoveryNote = recoveryPaths.isEmpty
+                    ? ""
+                    : " Retained recovery files: \(recoveryPaths.joined(separator: ", "))."
                 throw MigrationError.cannotWrite(
                     path: change.path,
-                    reason: "\(migrationErrorDescription(error)) \(rollbackNote) Retained recovery files: \(recoveryPaths.joined(separator: ", "))."
+                    reason: "\(migrationErrorDescription(error)) \(rollbackNote)\(recoveryNote)"
                 )
             }
         }

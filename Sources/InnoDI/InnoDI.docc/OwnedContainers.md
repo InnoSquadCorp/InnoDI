@@ -133,11 +133,26 @@ resolved before its invocation.
 - `await owner.cancel(.service)` affects only selected scopes that are running
   at each scope's individual cancellation point. Idle, ready, failed, cancelled,
   and closed states are unchanged. There is no admission pause, implicit
-  dependency cancellation, or atomic transaction across several selections
+  dependency cancellation, or atomic transaction across several selections.
+  When `cancel` returns, each selected scope it found running reports
+  `cancelled`, or `closed` if `close()` began meanwhile
 - A cancelled scope retains its factory. `try await owner.retry(.service)` uses
   the existing preparation plan's explicit failed/cancelled-subgraph retry and
   generation rules. A late result from an older generation cannot replace the
   current one. Reads of a cancelled scope continue to fail until explicit retry
+- `cancel` neither cancels nor waits for a provider whose construction awaits a
+  cancelled provider. That dependant's read of the cancelled provider throws
+  `CancellationError`, and the dependant becomes `cancelled` when its
+  construction returns, which can be after `cancel` returns. Until then it is `running`: `prepare` reports it as
+  `blocked` with a `running` status, and a `retry` whose affected providers
+  include it throws ``DIAsyncPreparationPlanError/retryWhileRunning(providerID:)``
+  naming that dependant, without changing anything. A `retry` right after
+  `cancel` can therefore either reset the cancelled providers with their
+  selected dependants and return the new preparation report, or throw that
+  error. To retry deterministically, select the running dependants in the same
+  call, as in `await owner.cancel(.dependency, .service)`, or await a read of
+  each running dependant, which throws `CancellationError` once it has settled,
+  then call `retry`
 - `await owner.close()` closes the shared admission gate, then closes async
   scopes in reverse graph order. Concurrent close calls await the same
   completion, including outstanding lifecycle cleanup. Reads admitted before

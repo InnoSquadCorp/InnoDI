@@ -36,8 +36,14 @@ Use ``DIAsyncPreparationPlan/retry(_:)`` after a selected preparation reports
 `failed` or `cancelled`. The plan advances the failed provider and its selected
 downstream dependants together, while preserving ready parent dependencies.
 It rejects a retry before changing anything when an affected provider is still
-running or has been closed. Call ``DIAsyncScope/retry()`` directly only after
-that individual scope fails or its owned operation is cancelled.
+running or has been closed. That includes a downstream provider whose operation
+still awaits a provider you just cancelled: ``DIAsyncScope/cancel()`` moves only
+its own scope to `cancelled` before it returns, and the downstream scope becomes
+`cancelled` when its own operation returns. Before retrying, cancel the running
+downstream scopes as well, or await a `value()` read of each, which throws
+`CancellationError` once that scope has settled. Call ``DIAsyncScope/retry()``
+directly only after that individual scope fails or its owned operation is
+cancelled.
 
 Retry reserves every selected `DIAsyncScope` in stable provider-ID order before
 reading its state. All affected generations commit before reservations are

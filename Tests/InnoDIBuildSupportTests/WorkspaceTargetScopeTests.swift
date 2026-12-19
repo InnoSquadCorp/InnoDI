@@ -323,7 +323,7 @@ struct WorkspaceTargetScopeTests {
     }
 
     @Test("Target state paths are isolated and cache pruning is narrow")
-    func targetStatePathsAndPruningStayScoped() throws {
+    func targetStatePathsAndPruningStayScoped() async throws {
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "innodi-target-state-\(UUID().uuidString)",
@@ -375,9 +375,11 @@ struct WorkspaceTargetScopeTests {
             )
         }
 
-        try pruneSharedRunDirectories(
+        try await pruneSharedRunDirectories(
             keepingDirectoryName: currentName,
-            in: rootURL
+            in: rootURL,
+            staleLockAgeSeconds: 30,
+            runtime: .live
         )
 
         #expect(FileManager.default.fileExists(
@@ -397,7 +399,7 @@ struct WorkspaceTargetScopeTests {
     }
 
     @Test("Cache pruning skips shared-run directories with a live lock holder")
-    func pruningSkipsLiveLockHolders() throws {
+    func pruningSkipsLiveLockHolders() async throws {
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "innodi-prune-lock-\(UUID().uuidString)",
@@ -436,12 +438,26 @@ struct WorkspaceTargetScopeTests {
             .appendingPathComponent("lock")
         let releasedDescriptor = try #require(try acquireLock(at: releasedLockURL))
         // Close without removing the lock file, simulating a crashed holder
-        // whose flock the kernel already released.
+        // whose flock the kernel already released. A holder writes its
+        // metadata right after acquiring, so the crash leaves a dead PID.
+        try persistLockMetadata(
+            ValidationCoordinatorLockMetadata(pid: 1111, createdAt: Date().timeIntervalSince1970),
+            descriptor: releasedDescriptor,
+            path: releasedLockURL.path
+        )
         close(releasedDescriptor)
 
-        try pruneSharedRunDirectories(
+        try await pruneSharedRunDirectories(
             keepingDirectoryName: currentName,
-            in: rootURL
+            in: rootURL,
+            staleLockAgeSeconds: 30,
+            runtime: ValidationCoordinatorRuntime(
+                monotonicNow: validationNow,
+                currentDate: Date.init,
+                sleep: validationSleep,
+                currentProcessID: { getpid() },
+                processExists: { $0 != 1111 }
+            )
         )
 
         #expect(FileManager.default.fileExists(

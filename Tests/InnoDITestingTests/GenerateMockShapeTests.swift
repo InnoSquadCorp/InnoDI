@@ -198,6 +198,82 @@ protocol SendableRareSpellingAPI: Sendable {
     func schedule(await: Bool, `inout`: Int, copy: borrowing String)
 }
 
+// MARK: - A nested type named Result
+
+enum MockSearch {
+    struct Result: Equatable {
+        let id: Int
+    }
+
+    enum Failure: Swift.Error, Equatable {
+        case offline
+    }
+
+    @GenerateMock
+    protocol Engine {
+        func count() -> Int
+        func find() throws -> Int
+        func first() throws(Failure) -> Result
+        func clear() throws(Failure)
+    }
+
+    @GenerateMock
+    protocol SharedEngine: Sendable {
+        func find() throws -> Int
+        func first() throws(Failure) -> Int
+        func clear() async throws(Failure)
+    }
+}
+
+// MARK: - Requirement attributes on the witness
+
+enum AttributeFailure: Error, Equatable {
+    case failed
+}
+
+@GenerateMock
+protocol DiscardingStoreAPI {
+    @discardableResult func save(_ value: Int) -> Int
+    @discardableResult func load() async throws -> Int
+    @discardableResult func fetch() throws(AttributeFailure) -> Int
+    @discardableResult func make<T>(_ value: T) -> T
+    @preconcurrency func run(_ body: @escaping @Sendable () -> Void)
+    @_disfavoredOverload func pick(_ value: Int) -> Int
+    func pick(_ value: Int) -> String
+}
+
+@GenerateMock
+protocol SharedDiscardingStoreAPI: Sendable {
+    @discardableResult func save(_ value: Int) -> Int
+    @discardableResult func fetch() throws(AttributeFailure) -> Int
+    @preconcurrency func run(_ body: @escaping @Sendable () -> Void)
+}
+
+// MARK: - Throws clauses read from syntax
+
+enum ThrowsSpellingFailure: Error, Equatable {
+    case failed
+}
+
+@GenerateMock
+protocol ThrowsSpellingAPI {
+    func typed() throws(ThrowsSpellingFailure) -> Int
+    func spaced() throws (ThrowsSpellingFailure) -> Int
+    func split() throws(
+        ThrowsSpellingFailure
+    )
+    func anyError() throws(any Error) -> Int
+    func never() throws(Never) -> Int
+    func neverVoid() async throws(Swift.Never)
+}
+
+@GenerateMock
+protocol SharedThrowsSpellingAPI: Sendable {
+    func spaced() async throws (ThrowsSpellingFailure) -> Int
+    func never() throws(Never) -> Int
+    func neverVoid() throws(Never)
+}
+
 @Suite("GenerateMock shape regressions")
 struct GenerateMockShapeTests {
     @Test("A where-clause Sendable refinement selects lock-backed storage")
@@ -404,5 +480,93 @@ struct GenerateMockShapeTests {
         let shared = SendableRareSpellingAPIMock()
         shared.schedule(await: false, `inout`: 3, copy: "d")
         #expect(shared.scheduleCalls.first?.copy == "d")
+    }
+
+    @Test("Generated mocks keep Swift's Result next to a nested type named Result")
+    func nestedResultTypeDoesNotCaptureMocks() async throws {
+        let mock = MockSearch.EngineMock()
+        mock.findResult = .success(3)
+        #expect(try mock.find() == 3)
+        let slot: Result<Int, any Error> = mock.findResult
+        #expect(try slot.get() == 3)
+        mock.firstResult = .success(MockSearch.Result(id: 7))
+        #expect(try mock.first() == MockSearch.Result(id: 7))
+        mock.clearResult = .failure(.offline)
+        #expect(throws: MockSearch.Failure.offline) { try mock.clear() }
+        #expect(mock.missingStubSelectors == ["count"])
+
+        let shared = MockSearch.SharedEngineMock()
+        shared.firstResult = .failure(.offline)
+        #expect(throws: MockSearch.Failure.offline) { try shared.first() }
+        shared.clearResult = .success(())
+        try await shared.clear()
+        #expect(shared.clearCalls.count == 1)
+        #expect(shared.missingStubSelectors == ["find"])
+    }
+
+    @Test("Calls on the mock are diagnosed like calls through the protocol")
+    func witnessAttributes() async throws {
+        let mock = DiscardingStoreAPIMock()
+        mock.saveReturnValue = 1
+        mock.loadResult = .success(2)
+        mock.fetchResult = .success(3)
+        mock.makeUnlabeledTHandler = { $0[0] }
+        // Each result is unused, as `@discardableResult` allows; this target
+        // treats warnings as errors.
+        mock.save(1)
+        try await mock.load()
+        try mock.fetch()
+        mock.make(4)
+        #expect(mock.recordedCallCounts["save"] == 1)
+        #expect(mock.recordedCallCounts["load"] == 1)
+        #expect(mock.recordedCallCounts["fetch"] == 1)
+        #expect(mock.recordedCallCounts["makeUnlabeledT"] == 1)
+
+        mock.run {}
+        #expect(mock.runCalls.count == 1)
+
+        // `@_disfavoredOverload` makes the protocol pick the String overload.
+        // Without it on the witness, this call on the mock is ambiguous.
+        let pick = { mock.pick(1) }
+        let _: () -> String = pick
+        let protocolPick = { (mock as any DiscardingStoreAPI).pick(1) }
+        let _: () -> String = protocolPick
+
+        let shared = SharedDiscardingStoreAPIMock()
+        shared.saveReturnValue = 5
+        shared.fetchResult = .failure(.failed)
+        shared.save(1)
+        #expect(throws: AttributeFailure.failed) { try shared.fetch() }
+        shared.run {}
+        #expect(shared.recordedCallCounts == ["save": 1, "fetch": 1, "run": 1])
+    }
+
+    @Test("Typed throws clauses keep their meaning however they are spelled")
+    func throwsSpellings() async throws {
+        let mock = ThrowsSpellingAPIMock()
+        mock.typedResult = .success(1)
+        mock.spacedResult = .failure(.failed)
+        mock.splitResult = .failure(.failed)
+        mock.anyErrorResult = .success(4)
+        mock.neverResult = .success(5)
+        mock.neverVoidResult = .success(())
+        #expect(mock.missingStubSelectors.isEmpty)
+        #expect(try mock.typed() == 1)
+        #expect(throws: ThrowsSpellingFailure.failed) { try mock.spaced() }
+        #expect(throws: ThrowsSpellingFailure.failed) { try mock.split() }
+        #expect(try mock.anyError() == 4)
+        // `throws(Never)` calls need no `try`.
+        #expect(mock.never() == 5)
+        await mock.neverVoid()
+        #expect(mock.recordedCallCounts.values.allSatisfy { $0 == 1 })
+
+        let shared = SharedThrowsSpellingAPIMock()
+        shared.spacedResult = .success(6)
+        shared.neverResult = .success(7)
+        shared.neverVoidResult = .success(())
+        #expect(try await shared.spaced() == 6)
+        #expect(shared.never() == 7)
+        shared.neverVoid()
+        #expect(shared.recordedCallCounts == ["spaced": 1, "never": 1, "neverVoid": 1])
     }
 }
