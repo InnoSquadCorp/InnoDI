@@ -90,11 +90,13 @@ acquired, usually after about 15 minutes, and **Examples Required** reported
 the cancellation as a failure. That is hosted-runner capacity, not example
 drift, and the repository cannot repair it. An idle `main` therefore gets no
 periodic example or cold-build signal. The examples build again on the next
-`main` push, in Release Gate, on manual dispatch, and in a pull request only
-when CI Plan selects them for its changed paths. Cold-build timings are
-recorded only when someone dispatches the benchmark. The primary-toolchain
-prebuilt requirement stays gated by the exact-revision remote consumer on
-every `main` push and every other full-contract run.
+`main` push, in Release Gate, and on manual dispatch. A pull request builds
+them only when CI Plan selects them: an unlabeled PR by its changed paths, so
+one that changes only `Tools/tests/` builds none, and a `release-validation`
+PR always, whatever it changes. Cold-build timings are recorded only when
+someone dispatches the benchmark. The primary-toolchain prebuilt requirement
+stays gated by the exact-revision remote consumer on every `main` push and
+every other full-contract run.
 
 Every runner job has an explicit timeout. The previously unbounded exhaustive
 CI pass now has 60 minutes; Examples and DocC have 30 minutes; lightweight
