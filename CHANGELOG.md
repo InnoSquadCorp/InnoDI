@@ -128,7 +128,7 @@ toolchains and platform minimums are unchanged.
 bindings reported `prebuilt` at both endpoints on a local Apple silicon Mac
 with Xcode 27.2 (Swift 6.4.2): 40.5 s at `604.0.0` and 42.8 s at `603.0.2`
 (`--swift-syntax-version 603.0.2`). Swift 6.3 at `603.0.2` is not measured
-yet; the weekly cold-build benchmark now records it.
+yet; the cold-build benchmark workflow records it when dispatched.
 
 The build plugin now accepts code it rejected when a dependency target declared
 a matching name. The custom-init preflight matches an extension only against a

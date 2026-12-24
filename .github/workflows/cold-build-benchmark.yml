@@ -1,11 +1,11 @@
 name: Cold Build Benchmark
 
 on:
-  schedule:
-    # Mondays at 03:00 UTC. This is the single build-cost benchmark: explicit
-    # cache eviction keeps root and consumer results reproducible without a
-    # second workflow whose hosted-runner cache state cannot be guaranteed.
-    - cron: "0 3 * * 1"
+  # Manual dispatch only. This is the single build-cost benchmark: explicit
+  # cache eviction keeps root and consumer results reproducible without a
+  # second workflow whose hosted-runner cache state cannot be guaranteed. It
+  # is a diagnostic, not a calibrated release gate, so it has no schedule;
+  # dispatch it when a toolchain or SwiftSyntax bound changes.
   workflow_dispatch:
     inputs:
       bindings:
