@@ -341,14 +341,70 @@ nothing about the live setting.
    or correct an existing one with `PUT` on `actions/policies/<id>`. Record a
    new id here.
 3. Give every open pull request a new pull request event. A blocked run cannot
-   be re-run, and restoring the policy starts nothing by itself. Editing the
-   pull request's title or description is enough: `edited` starts the reporter
-   and only a metadata-only `CI` run. PR #73 recovered this way on 2026-12-26.
-   A new commit, or closing and reopening, also works and repeats validation.
-4. Verify each pull request. `gh pr checks <number>` lists **Dependabot Merge
-   Ready** as passing, from a `Dependabot Ready` run with that single job. The
-   scheduled coordinator run passes `ready-plan` again once every open pull
-   request has a reporter run that started.
+   be re-run, and restoring the policy starts nothing by itself. Every event
+   below starts the reporter. Choose one by what else it starts.
+
+   - **A title or description edit, or a label change other than
+     `release-validation`.** `CI` answers with a metadata-only run, which
+     publishes a new **CI Required** check for the head. That check runs
+     `Tools/verify-ci-metadata.py`, which passes only when the newest real
+     validation of the head meets all of these:
+
+     - it succeeded;
+     - it checked the merge commit the edit event checks out: the same head,
+       the same base and the same `release-validation` state;
+     - its **CI Required** job finished within the last 24 hours.
+
+     Until they hold, the new check does not pass. `Tools/metadata_wait.py`
+     repeats the verifier every 30 seconds for up to 21,000 seconds (5 hours
+     50 minutes) while the repository variable `INNO_JOB_CANCELLATION` is unset
+     or `enabled`. A validation that is still running can finish and satisfy
+     it. One that is too old, failed or checked another merge commit cannot, so
+     the check stays in progress for the whole wait and then fails. With any
+     other value of the variable the verifier runs once and the check fails at
+     once. Use an edit only on a pull request that meets all three conditions.
+     `gh run list --workflow macro-tests.yml --commit <full head SHA> --json displayTitle,conclusion,updatedAt`
+     lists the head's runs; the newest `CI validation` entry is the one that
+     counts. PR #73 recovered by an edit on 2026-12-26, about five hours after
+     its validation finished. On 2026-12-24 four metadata-only runs on PR #74
+     each waited the full 5 hours 50 minutes and then failed, because the pull
+     request had changed or its validation had not succeeded. A rejection for
+     age alone goes through the same loop and has not been observed.
+   - **A new commit, or closing and reopening.** `CI` runs a real validation.
+     Use this when the last validation is older than 24 hours, failed, or
+     checked a different base.
+   - **Converting to draft and marking ready for review again.** Each is a
+     reporter trigger and neither is a `CI` trigger, so no **CI Required**
+     check is replaced. The reporter does not read the draft state of a pull
+     request from a person. For a Dependabot pull request the proof rejects a
+     draft. `ready_for_review` started a passing reporter run and no `CI` run
+     on PR #59 and PR #65 in October 2026. Neither event has been used since
+     the policy was restored, and `converted_to_draft` has not been observed
+     here.
+
+   A Dependabot pull request whose head has a blocked reporter run needs a new
+   head commit, such as one from a Dependabot rebase or recreate. Its proof
+   reads every reporter run of the head and accepts a run without jobs only
+   when it was cancelled (`verified_check_ids` in
+   `Tools/dependabot-ready-policy.py`). Another event on the same head starts
+   the reporter, which then reports a failing verdict. This reading comes from
+   the source: no Dependabot pull request has been recovered since the policy
+   was restored.
+4. Verify each pull request with `gh pr checks <number>`.
+
+   - The policy is restored for a pull request when **Dependabot Merge Ready**
+     comes from a `Dependabot Ready` run that started and has that single job.
+     For a pull request from a person the check then passes. For a Dependabot
+     pull request it also reports eligibility: standby, or CI proof that is
+     missing or unfinished, still fails it. The log of the run's `Evaluate
+     Ready snapshot …` step ends with the reason. That is a separate
+     diagnosis, not a policy failure.
+   - **CI Required** is still passing. After an edit it comes from a
+     `CI metadata-only` run. If it is pending or failed there, the pull request
+     did not meet the conditions in step 3 and needs a real validation: a new
+     commit, or closing and reopening.
+   - The scheduled coordinator run passes `ready-plan` again once every open
+     pull request has a reporter run that started.
 
 ### Changing a targeted workflow
 
@@ -356,10 +412,18 @@ The policy is acceptable only because none of the three workflows can run pull
 request source. Every `actions/checkout` step pins `ref` to
 `${{ github.workflow_sha }}` or `refs/heads/main` and sets
 `persist-credentials: false`. They use no other action and no reusable
-workflow, and the pull request head reaches nothing but display labels. The
-test above fails a change that breaks any of this, including
-`allow-unsafe-pr-checkout`, `gh pr checkout`, a `repository:` override and a
-`git fetch` of a pull request ref.
+workflow, and the pull request head reaches nothing but display labels.
+
+The test above is a regression guard for these reviewed files, not proof that a
+workflow cannot reach pull request source. It reads workflow text and fails on
+the forms it knows: a checkout `ref` other than the two above, a missing
+`persist-credentials: false`, any other checkout input such as `repository:`,
+any other action, `allow-unsafe-pr-checkout`, `gh pr checkout`, a `git fetch`,
+a pull request ref, the head branch name, and the pull request head, the whole
+pull request or the whole event payload in an expression outside a display
+label, in dot or index notation. It does not follow what a script does with the
+payload in `$GITHUB_EVENT_PATH`, and a spelling it does not recognize passes.
+Review every change to these three files by hand as well.
 
 - Adding a trigger to one of the three workflows: add the event to the live
   policy first, then change the workflow and the record above in one pull
@@ -368,12 +432,14 @@ test above fails a change that breaks any of this, including
   base-only contract, and its path must be added to the live policy and the
   record. Never widen the policy to `~ALL` or to a workflow that checks out or
   executes pull request code.
-- Removing a trigger: remove it from the policy and the record as well, so the
-  allow-list stays as narrow as the workflows.
+- Removing a trigger: merge the workflow change and the record first, then
+  narrow the live policy. The one `allowed_events` list covers all three
+  workflows, so remove an event from it only when none of them declares that
+  event any more. A workflow that stops declaring `pull_request_target` leaves
+  `include`.
 
 The test fails until the workflows and the record agree. It cannot tell whether
-the live policy was changed, so make that change first and verify it with the
-commands above.
+the live policy was changed, so verify that change with the commands above.
 
 ## Dependabot contract
 

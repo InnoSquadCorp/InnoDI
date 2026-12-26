@@ -27,14 +27,20 @@ TRUSTED_REFS = ("${{ github.workflow_sha }}", "refs/heads/main")
 # `repository`, `token`, `ssh-key` and `allow-unsafe-pr-checkout` are absent on
 # purpose: `ref: refs/heads/main` of another repository is not base source.
 REVIEWED_CHECKOUT_INPUTS = {"ref", "persist-credentials", "sparse-checkout", "sparse-checkout-cone-mode"}
-HEAD = re.compile(r"github\.event\.pull_request\.head\.")
+# Expressions are matched after `dotted` rewrites index notation, and without
+# regard to case, as GitHub reads them. The later alternatives are the whole
+# pull request, the whole event payload and the whole `github` context, which
+# all contain the head.
+HEAD = re.compile(r"github\.event\.pull_request\.head\b|github\.event\.pull_request(?!\.?\w)|"
+                  r"github\.event(?!\.?\w)|(?<![\w.-])github(?=\s*(?:\)|\}\}))", re.I)
+INDEX = re.compile(r"""\[\s*['"]([\w-]+)['"]\s*\]""")
 LABEL = re.compile(r"run-name:| *- name:")
 UNSAFE = (
     (re.compile(r"allow-unsafe-pr-checkout"), "opts in to pull request head checkout"),
     (re.compile(r"\bgh\s+pr\s+checkout\b|\bgh\s+repo\s+clone\b"), "fetches source with gh"),
     (re.compile(r"\bgit\s+(?:fetch|clone|pull|checkout|switch|worktree|submodule)\b"), "fetches or switches source with git"),
     (re.compile(r"refs/pull/"), "names a pull request ref"),
-    (re.compile(r"github\.head_ref|pull_request\.head\.ref"), "uses the pull request head branch name"),
+    (re.compile(r"github\.head_ref|GITHUB_HEAD_REF|pull_request\.head\.ref", re.I), "uses the pull request head branch name"),
 )
 
 
@@ -44,6 +50,11 @@ def code(text):
 
 def indent(line):
     return len(line) - len(line.lstrip(" "))
+
+
+def dotted(line):
+    """`line` with `a['b']` and `a["b"]` written as `a.b`."""
+    return INDEX.sub(r".\1", line)
 
 
 def events(text):
@@ -77,7 +88,8 @@ def steps_using(text):
     for index, line in enumerate(lines):
         match = re.fullmatch(r"( *)(- )?uses:\s*(\S+)(?:\s+#.*)?", line)
         if not match:
-            if re.search(r"\buses\s*:", line):
+            # A quoted key is the same key to GitHub and must not be skipped.
+            if re.search(r"""\buses["']?\s*:""", line):
                 raise ValueError("unreadable uses: " + line.strip())
             continue
         column = len(match[1]) + len(match[2] or "")  # Where this step's keys start.
@@ -127,11 +139,11 @@ def base_only_problems(path, text):
             found.append(f"{path}: checkout input {name!r} is not reviewed for {EVENT}")
     for line in code(text):
         for pattern, reason in UNSAFE:
-            if pattern.search(line):
+            if pattern.search(dotted(line)):
                 found.append(f"{path}: {reason}: {line.strip()}")
         # The reporter binds the head SHA and repository ID into display
         # labels. The head must not reach a step's with:, env:, run: or if:.
-        if HEAD.search(line) and not LABEL.match(line):
+        if HEAD.search(dotted(line)) and not LABEL.match(line):
             found.append(f"{path}: passes the pull request head outside a display label: {line.strip()}")
     return found
 
@@ -301,7 +313,24 @@ class PullRequestTargetPolicyTests(unittest.TestCase):
             (ready, "          PR_NUMBER: ${{ github.event.pull_request.number }}\n",
              "          name: ${{ github.event.pull_request.head.sha }}\n",
              "passes the pull request head outside a display label"),
+            (ready, step, "      - run: echo \"$GITHUB_HEAD_REF\"\n" + step, "uses the pull request head branch name"),
         ]
+        # Index notation, another case and the enclosing objects name the same head.
+        number = "          PR_NUMBER: ${{ github.event.pull_request.number }}\n"
+        for expression, expected in (
+                ("github.event.pull_request['head'].sha", "passes the pull request head outside a display label"),
+                ('github["event"]["pull_request"]["head"]["sha"]', "passes the pull request head outside a display label"),
+                ("github.Event.Pull_Request.HEAD.sha", "passes the pull request head outside a display label"),
+                ("github.event.pull_request['head']['ref']", "uses the pull request head branch name"),
+                ("github['head_ref']", "uses the pull request head branch name"),
+                ("toJSON(github.event.pull_request)", "passes the pull request head outside a display label"),
+                ("toJSON(github.event.pull_request.*)", "passes the pull request head outside a display label"),
+                ("toJSON(github.event)", "passes the pull request head outside a display label"),
+                ("toJSON(github['event'])", "passes the pull request head outside a display label"),
+                ("toJSON(github)", "passes the pull request head outside a display label")):
+            cases.append((ready, number, number + "          VALUE: ${{ " + expression + " }}\n", expected))
+        cases.append((ready, step, "      - run: echo '${{ github.event.pull_request['head']['ref'] }}'\n" + step,
+                      "uses the pull request head branch name"))
         for path, old, new, expected in cases:
             with self.subTest(path=path, new=new.strip()):
                 self.rejected(expected, self.changed(path, old, new))
@@ -314,9 +343,15 @@ class PullRequestTargetPolicyTests(unittest.TestCase):
         unpinned = CHECKOUT.sub("actions/checkout@v7", self.workflows[cleanup], count=1)
         self.assertNotEqual(unpinned, self.workflows[cleanup])
         self.rejected("is not a reviewed, SHA-pinned actions/checkout", {**self.workflows, cleanup: unpinned})
+        # A second checkout written with a quoted key must not go unread.
+        quoted = ("      - \"uses\": actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n" + main +
+                  "          persist-credentials: false\n          repository: example/untrusted\n")
         for old, new in (("        with:\n", "        with: {ref: main}\n"),
                          ("          persist-credentials: false\n", "          persist-credentials: false\n          ref: refs/heads/main\n"),
-                         ("          persist-credentials: false\n", "          \"repository\": example/fork\n")):
+                         ("          persist-credentials: false\n", "          \"repository\": example/fork\n"),
+                         (step, quoted + step),
+                         (step, quoted.replace('"uses"', "'uses' ") + step),
+                         (step, "      - {uses: example/action@0123456789abcdef0123456789abcdef01234567}\n" + step)):
             with self.assertRaises(ValueError, msg=new):
                 problems(self.changed(ready, old, new), self.policy)
 
