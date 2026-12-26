@@ -79,6 +79,25 @@ messages; a new queue in block or flow syntax is not covered by a global ignore
 pattern. A changed queue requires reviewing this exception. Download,
 checksum and lint failures fail the policy job.
 
+No validation or benchmark workflow runs on a schedule. `Examples` runs when
+`CI` calls it or on manual dispatch, and `Cold Build Benchmark` on manual
+dispatch only; the hourly metadata-only Dependabot coordinator is the one
+remaining `schedule` trigger. Both weekly runs were removed on 2026-12-24.
+From 2026-11-16 to 2026-12-14 five consecutive weekly `Examples` runs failed,
+four of them on one unchanged `main` revision that passed the week after.
+Each time GitHub cancelled a queued macOS job that no hosted runner had
+acquired, usually after about 15 minutes, and **Examples Required** reported
+the cancellation as a failure. That is hosted-runner capacity, not example
+drift, and the repository cannot repair it. An idle `main` therefore gets no
+periodic example or cold-build signal. The examples build again on the next
+`main` push, in Release Gate, and on manual dispatch. A pull request builds
+them only when CI Plan selects them: an unlabeled PR by its changed paths, so
+one that changes only `Tools/tests/` builds none, and a `release-validation`
+PR always, whatever it changes. Cold-build timings are recorded only when
+someone dispatches the benchmark. The primary-toolchain prebuilt requirement
+stays gated by the exact-revision remote consumer on every `main` push and
+every other full-contract run.
+
 Every runner job has an explicit timeout. The previously unbounded exhaustive
 CI pass now has 60 minutes; Examples and DocC have 30 minutes; lightweight
 aggregates have 5 minutes, artifact/history transport 10 minutes, Pages deployment
@@ -280,7 +299,13 @@ every toolchain, and the performance baseline is calibrated there. A local
 prebuilt observation is not evidence for the runner's lane.
 
 Configured labels are `dependencies` plus `github-actions` or `swift`; both ecosystems
-also request `release-validation`. At the implementation baseline only
+also request `release-validation`, even for a one-line Actions pin. The bot
+merge proof accepts only the complete full-CI job inventory, so a Dependabot
+PR whose path-selected run skips any contract could never report
+**Dependabot Merge Ready**. Scoping Actions updates by changed path therefore
+needs a reviewed change to that proof, not a label edit, and
+`Tools/check-public-operations.py` rejects the label removal. At the
+implementation baseline only
 `release-validation` exists among these labels. GitHub ignores missing custom
 labels; creating shared ecosystem labels requires a separate approved settings
 step. Version PR limits do not limit security-update PRs. Security updates and

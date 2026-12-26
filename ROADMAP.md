@@ -258,10 +258,10 @@ ordered by user-facing trust risk first.
      tools such as Factory or Swinject.
    - Recommended next step:
      - Keep `Tools/measure-macro-performance.sh --enforce` in release gates.
-     - Use the single weekly cold-build benchmark for both the root package and
-       a 100-binding synthetic consumer before considering package splitting or
-       package traits. Do not split targets without measured consumer-build
-       benefit.
+     - Use the single manually dispatched cold-build benchmark for both the
+       root package and a 100-binding synthetic consumer before considering
+       package splitting or package traits. Do not split targets without
+       measured consumer-build benefit.
    - Completion criteria:
      - Any package-surface split must include before/after consumer build time,
        macro benchmark numbers, and migration notes.

@@ -48,8 +48,10 @@ class PerformanceWorkflowTests(unittest.TestCase):
 
     def test_optional_cold_benchmark_preserves_primary_prebuilt_contract(self):
         source = (WORKFLOWS / "cold-build-benchmark.yml").read_text()
+        # A diagnostic, not a calibrated release gate: it runs only when dispatched.
         triggers = source.split("on:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(re.findall(r"^  ([a-z_]+):", triggers, re.MULTILINE), ["schedule", "workflow_dispatch"])
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", triggers, re.MULTILINE), ["workflow_dispatch"])
+        self.assertNotIn("cron:", source)
         primary = source.split("          - scenario: consumer-xcode-27", 1)[1].split("    steps:", 1)[0]
         self.assertIn('xcode: "27.0"', primary)
         self.assertIn("expected_swift_syntax_mode: prebuilt", primary)
@@ -77,6 +79,18 @@ class PerformanceWorkflowTests(unittest.TestCase):
         history = (WORKFLOWS / "perf-history.yml").read_text()
         self.assertIn("on:\n  workflow_dispatch:", history)
         self.assertNotIn("  pull_request:", history)
+
+    def test_examples_run_from_ci_or_manual_dispatch_without_a_schedule(self):
+        # CI calls this workflow for PRs and main. Its weekly run was removed
+        # because hosted macOS capacity, not example drift, decided the result.
+        source = (WORKFLOWS / "examples.yml").read_text()
+        triggers = source.split("\non:\n", 1)[1].split("\njobs:", 1)[0]
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", triggers, re.MULTILINE),
+                         ["workflow_call", "workflow_dispatch"])
+        self.assertNotIn("cron:", source)
+        # Every non-PR event, manual dispatch included, still builds all three.
+        self.assertEqual(source.count("    if: github.event_name != 'pull_request' || inputs.exhaustive\n"), 2)
+        self.assertIn("EXHAUSTIVE: ${{ github.event_name != 'pull_request' || inputs.exhaustive }}", source)
 
     def test_independent_gates_preserve_failure(self):
         # GitHub's default success() would suppress both independent checks

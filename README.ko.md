@@ -123,7 +123,7 @@ InnoDI 7.0.2는 7.0.0에서 사용한 `swift-syntax`의 `604.0.0` 고정을 유�
 
 소비자의 첫 빌드 시간은 대부분 SwiftSyntax 빌드가 결정합니다. 아래는 binding
 100개짜리 합성 소비자의 cold 빌드(release configuration, 빈 SwiftPM 캐시)이며,
-2026-11-09에 실행된 정기
+2026-11-09에 실행된
 [Cold Build Benchmark](.github/workflows/cold-build-benchmark.yml) 결과입니다.
 hosted runner의 시간은 실행마다 달라집니다.
 
