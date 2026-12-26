@@ -154,7 +154,9 @@ pass. Compatibility matrices use `fail-fast: false`, never `continue-on-error`.
 A failed matrix child makes the required parent fail. PR validation uses no
 release secrets, persisted checkout credentials, or write permissions. The
 separate metadata-only Dependabot coordinator uses `pull_request_target` and
-trusted main code; it never executes PR source. Public fork consumers resolve the exact fork
+trusted main code; it never executes PR source. GitHub starts those runs only
+while the repository's [Actions event policy](#actions-event-policy-for-the-merge-gate)
+allows the event. Public fork consumers resolve the exact fork
 head through its public URL with normalized package identity; main retains the
 exact-tip check, queue validation uses its temporary `head_ref`, and manual
 branch validation uses the selected branch ref, including direct dispatch of
@@ -225,6 +227,153 @@ environment/ruleset contracts. A deletion/non-fast-forward ruleset alone does no
 prove the absence of classic or other branch protections; a 403 is not proof of
 absence. No protection, credentials, release settings, labels, or auto-merge are
 changed by local validation.
+
+## Actions event policy for the merge gate
+
+Main requires two status checks, **CI Required** and **Dependabot Merge Ready**.
+Only `.github/workflows/dependabot-ready.yml` reports the second, and its only
+trigger is `pull_request_target`. GitHub's default policy
+[blocks that event in public repositories](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
+unless a configured Actions event policy applies. The merge gate therefore
+depends on a repository setting that no file in this repository creates.
+
+That setting is a repository-level Actions policy with id `41814`, created on
+2026-12-26 (dates in this section are UTC). A recreated policy gets a new id;
+record it here. Its content, in the request-body form of the
+[Actions policies REST API](https://docs.github.com/en/rest/actions/policies):
+
+<!-- innodi:actions-event-policy -->
+```json
+{
+  "name": "Allow pull_request_target for base-only gate workflows",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/dependabot-ready.yml",
+        ".github/workflows/dependabot-auto-merge.yml",
+        ".github/workflows/merged-pr-cleanup.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": [
+          "pull_request_target",
+          "workflow_run",
+          "push",
+          "schedule",
+          "workflow_dispatch"
+        ]
+      }
+    }
+  ]
+}
+```
+
+The three targeted files are the only workflows that declare
+`pull_request_target`: the Ready reporter, the Dependabot coordinator and
+merged-PR cleanup. GitHub's reference describes `restrict_action_events` as
+choosing the events that may trigger workflows. The policy is therefore treated
+as an allow-list for those three files and lists every trigger they declare,
+not only `pull_request_target`.
+
+### What a missing policy looks like
+
+The repository had no such policy until 2026-12-26. The last reporter run that
+started was on 2026-11-29 and the first blocked one on 2026-12-19. The three
+workflow files had not changed since 2026-10-08, so nothing in the repository
+explained the failure.
+
+- Every `pull_request_target` run of the reporter and the coordinator ended in
+  `startup_failure` at once, with zero jobs. `gh run view` reports only a
+  generic workflow-file problem. The cause is on the run's web page, as the
+  annotation "GitHub restricts `pull_request_target` on public repositories by
+  default."
+- **Dependabot Merge Ready** was never reported for the head, so every pull
+  request, from a person or from Dependabot, stayed `BLOCKED`.
+- The coordinator's other triggers still started. From the first blocked
+  reporter run on, every scheduled run and every `workflow_run` wake-up failed.
+  The `ready-plan` job reports `Native Ready rejected: native reporter must
+  have exactly one fixed-name job`, because the newest reporter run has no job.
+- Merged-PR cleanup uses the same event and is expected to be blocked the same
+  way. No pull request was merged or closed during the outage, so that was not
+  observed.
+
+A policy that exists but is not `active`, no longer includes one of the three
+paths, or omits an event one of them triggers on is expected to block the
+affected runs in the same way. Only the missing policy has been observed.
+
+### Checking the live policy
+
+No workflow can check this setting. The endpoint answers a job token with
+HTTP 403 and `x-accepted-github-permissions: administration=write`, and a job
+token cannot hold the Administration permission. This was tested on 2026-12-26
+with five `permissions:` sets, from none to `read-all`. A maintainer with
+administrative access to the repository checks it by hand:
+
+```bash
+gh api -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies --jq '.policies[] | {id, name, enforcement}'
+```
+
+```bash
+gh api -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies/41814 --jq '{name, enforcement, conditions, rules}'
+```
+
+The first command lists one `active` policy. The second prints the four fields
+recorded above; the key order differs, the values must not.
+
+`Tools/tests/test_pull_request_target_policy.py` checks the repository side
+only. It passes when the workflows and the record above agree, which says
+nothing about the live setting.
+
+### Recovery
+
+1. Confirm the cause. `gh run list --workflow dependabot-ready.yml --limit 5`
+   shows `startup_failure`, the run has no jobs, and the first command above
+   lists no policy, or the second differs from the record.
+2. Restore the policy. This changes a repository setting and needs the owner's
+   approval. Save the recorded JSON as `policy.json` and create the policy with
+   `gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies --input policy.json`,
+   or correct an existing one with `PUT` on `actions/policies/<id>`. Record a
+   new id here.
+3. Give every open pull request a new pull request event. A blocked run cannot
+   be re-run, and restoring the policy starts nothing by itself. Editing the
+   pull request's title or description is enough: `edited` starts the reporter
+   and only a metadata-only `CI` run. PR #73 recovered this way on 2026-12-26.
+   A new commit, or closing and reopening, also works and repeats validation.
+4. Verify each pull request. `gh pr checks <number>` lists **Dependabot Merge
+   Ready** as passing, from a `Dependabot Ready` run with that single job. The
+   scheduled coordinator run passes `ready-plan` again once every open pull
+   request has a reporter run that started.
+
+### Changing a targeted workflow
+
+The policy is acceptable only because none of the three workflows can run pull
+request source. Every `actions/checkout` step pins `ref` to
+`${{ github.workflow_sha }}` or `refs/heads/main` and sets
+`persist-credentials: false`. They use no other action and no reusable
+workflow, and the pull request head reaches nothing but display labels. The
+test above fails a change that breaks any of this, including
+`allow-unsafe-pr-checkout`, `gh pr checkout`, a `repository:` override and a
+`git fetch` of a pull request ref.
+
+- Adding a trigger to one of the three workflows: add the event to the live
+  policy first, then change the workflow and the record above in one pull
+  request. An event the policy omits is blocked at startup.
+- Adding `pull_request_target` to a fourth workflow: it must meet the same
+  base-only contract, and its path must be added to the live policy and the
+  record. Never widen the policy to `~ALL` or to a workflow that checks out or
+  executes pull request code.
+- Removing a trigger: remove it from the policy and the record as well, so the
+  allow-list stays as narrow as the workflows.
+
+The test fails until the workflows and the record agree. It cannot tell whether
+the live policy was changed, so make that change first and verify it with the
+commands above.
 
 ## Dependabot contract
 

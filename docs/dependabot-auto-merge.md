@@ -119,6 +119,12 @@ required job. Guards execute inside its read-only steps. It checks out the
 immutable `github.workflow_sha`, never PR code. That trusted workflow source SHA
 is distinct from the Actions API run's PR `head_sha`.
 
+GitHub starts this reporter only while a repository Actions event policy allows
+`pull_request_target` for it, the coordinator and merged-PR cleanup. Without
+the policy each run ends in `startup_failure` with no job and the required
+check is never reported. The policy's content, the symptoms and the recovery
+steps are in [Actions event policy for the merge gate](automation-policy.md#actions-event-policy-for-the-merge-gate).
+
 The evaluation step produces an explicit boolean only after successful API and
 provenance reads. A separate enforce step exits nonzero for an ineligible bot,
 standby, or missing/failed/pending full proof. API, checkout and unexpected errors

@@ -4,6 +4,8 @@
 
 The trusted `pull_request_target: closed` workflow requires a merged PR in this exact repository. It checks out the immutable trusted workflow SHA, never PR code, and loads only the reviewed executor, selector and allowlist. Unset/empty or `INNO_MERGED_PR_CLEANUP=enabled` runs the separately authorized job with `actions: write`. Explicit `disabled` or unrecognized values run read-only inspection with `actions: read`. Both have `pull-requests: read` and `contents: read`, with no code-writing permission.
 
+GitHub starts this workflow only while the repository's Actions event policy allows `pull_request_target` for it. See [Actions event policy for the merge gate](automation-policy.md#actions-event-policy-for-the-merge-gate) for the policy's content and what to do when it is missing.
+
 The executor verifies repository identity, default-branch workflow context and checkout SHA. It freshly fetches the merged PR and complete bounded paginated run inventory before writes. It selects only unfinished `pull_request` runs in the PR lifetime, with a sole native association to this repository and PR and an exact matching association/run head. Previous heads of this same PR are included. Missing associations or ambiguous identity fail closed. A rerun explicitly started after merge is preserved when its attempt/start-time evidence establishes that fact.
 
 Main push, merge_group, manual/workflow_run events, release/publication/docs-publish, protected stateful workflows, other PRs, completed runs, and same-SHA other events remain excluded. The repository-specific `ci-cleanup-workflows.json` is an exact trusted allowlist.
