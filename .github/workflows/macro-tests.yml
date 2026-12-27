@@ -669,7 +669,11 @@ jobs:
     name: Swift 6.2 compatibility
     needs: ci-plan
     if: needs.ci-plan.outputs.swift-62-compatibility == 'true'
-    runs-on: macos-26
+    # macOS 15 installs only Xcode 26.0-26.3, so the minimum toolchain is also
+    # the only one a macOS 15 host can build with. Running this lane there
+    # proves the minimum build host and the minimum compiler together, and
+    # executes the pre-macOS 26 availability fallbacks that other lanes skip.
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -680,6 +684,15 @@ jobs:
         uses: ./.github/actions/select-xcode
         with:
           version: "26.2"
+      - name: Verify macOS 15 host
+        # Fail closed if the runner label ever resolves to another system.
+        run: |
+          set -euo pipefail
+          host="$(sw_vers -productVersion)"
+          if [[ "$host" != 15.* ]]; then
+            echo "The minimum-host lane must run on macOS 15, found macOS $host." >&2
+            exit 1
+          fi
       - name: Fingerprint exact cache inputs
         id: cache-inputs
         run: python3 -B Tools/ci-cache.py fingerprint

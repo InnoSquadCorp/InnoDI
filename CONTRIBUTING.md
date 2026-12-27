@@ -184,6 +184,11 @@ checks, and performance tracking, and runs the external consumer contracts in
 a job beside the coverage gate. This split changes feedback latency, not
 release coverage.
 
+The Swift 6.2 lane runs on a macOS 15 runner. macOS 15 installs only Xcode
+26.0–26.3, so that lane proves the minimum build host and the minimum
+toolchain together, and it is the only lane that executes the code paths
+taken on systems older than macOS 26. It fails if the host is not macOS 15.
+
 The gated Ubuntu history job in `CI` runs after successful pushes to `main` and uses
 `Tools/append-performance-history.sh` to append one
 `history/macro-performance/<UTC date>-<short sha>.json` entry to the

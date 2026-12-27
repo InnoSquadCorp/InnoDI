@@ -390,7 +390,9 @@ jobs:
   release-compatibility:
     name: Release compatibility (${{ matrix.scenario }})
     needs: recovery-state
-    runs-on: ${{ matrix.xcode == '27.0' && 'xcode-27' || 'macos-26' }}
+    # The minimum-toolchain scenario runs on macOS 15, the minimum build host:
+    # that system installs only Xcode 26.0-26.3. CI's Swift 6.2 lane does the same.
+    runs-on: ${{ matrix.xcode == '27.0' && 'xcode-27' || (matrix.xcode == '26.2' && 'macos-15' || 'macos-26') }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -425,6 +427,16 @@ jobs:
           set -euo pipefail
           [[ "$(xcodebuild -version)" == Xcode\ 27* ]]
           [[ "$(swift --version)" == *"Apple Swift version 6.4"* ]]
+      - name: Verify macOS 15 host
+        if: matrix.xcode == '26.2'
+        # Fail closed if the runner label ever resolves to another system.
+        run: |
+          set -euo pipefail
+          host="$(sw_vers -productVersion)"
+          if [[ "$host" != 15.* ]]; then
+            echo "The minimum-host scenario must run on macOS 15, found macOS $host." >&2
+            exit 1
+          fi
       - name: Run minimum-toolchain package contracts
         if: matrix.xcode == '26.2'
         # Compile and execute runtime, macro, SwiftUI, and InnoDITesting suites.
