@@ -259,12 +259,18 @@ workflow ID/path, PR association, recorded head/base SHA and current test-merge
 parents must agree with current head/main. An older base run, failed rerun,
 pending newer run, ambiguous connection or unavailable metadata blocks approval.
 
-Ordinary labels and title/body edits use a separately named **CI Metadata Only**
-aggregate and an isolated concurrency group. They allocate no runners and do not
-replace **CI Required**. Before excluding a newer such run from latest-validation
-selection, `Tools/ci-metadata-policy.py` verifies the event-bound PR/head/base and
-immutable merge/workflow definition, complete native skipped job/check inventory
-without executed steps, GitHub Actions app/suite/job URLs, all attempts and stable
+Ordinary labels and title/body edits start a `CI metadata-only` run in an
+isolated concurrency group. It skips every job except the aggregate, which keeps
+the name **CI Required** and runs on a hosted runner, so the run publishes a new
+**CI Required** check for the head. That check runs no validation: it passes only
+when `Tools/verify-ci-metadata.py` confirms the head's prior validation
+([conditions and wait](automation-policy.md#recovery)). Before excluding a newer
+such run from latest-validation selection, `Tools/ci-metadata-policy.py` verifies
+the event-bound PR/head/base and immutable merge/workflow definition, the complete
+native job/check inventory (every job skipped without executed steps, except a
+successful **CI Required** whose `Verify prior validation for metadata` step
+succeeded and whose `Require every planned result` step was skipped),
+GitHub Actions app/suite/job URLs, all attempts and stable
 run metadata. A title prefix alone is insufficient. Pending, cancelled, foreign,
 incomplete or changed metadata is a controlled blocked result, never permission
 to adopt older success; main CI reuse instead falls back to full execution on

@@ -14,9 +14,14 @@ pushes, manual validation, and merge queue `checks_requested`. Drafts receive
 the same path-selected validation as ready PRs. `ready_for_review` remains a
 coordinator eligibility wake-up but no longer repeats expensive CI for an
 unchanged revision. Other label changes and title/body edits create a native
-metadata-only run with every job skipped. Its unique concurrency group cannot
-cancel real validation, and its aggregate is named **CI Metadata Only**, so it
-cannot publish a new **CI Required** verdict. There are no workflow-level path
+metadata-only run. Its unique concurrency group cannot cancel real validation.
+It skips every job except the aggregate, which keeps the name **CI Required**
+and runs on a hosted runner, so the run publishes a new **CI Required** check
+for the head. That check runs no validation: `Tools/verify-ci-metadata.py`
+passes it only when the newest real validation of the head succeeded, checked
+the same merge commit and finished its **CI Required** job within the last 24
+hours. Until those hold the check stays in progress or fails, as
+[Recovery](#recovery) describes. There are no workflow-level path
 filters that could leave a required check pending. Adding or removing
 `release-validation` still replaces the previous plan for that PR. Its spelling
 is matched without case sensitivity in both the native workflow and the Python
