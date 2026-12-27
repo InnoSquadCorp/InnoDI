@@ -1244,6 +1244,21 @@
       "min_ms": 127.694,
       "max_ms": 138.911,
       "stdev_ms": 2.241
+    },
+    {
+      "path": "history/macro-performance/2026-12-27-7b02824f9d27.json",
+      "commit": "7b02824f9d27385d8003a6fc7b1c381c85cd36fb",
+      "commit_at": "2026-12-27T14:04:59+09:00",
+      "swift_version": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+      "mode": "in-process",
+      "filter": "MacroPerformanceBenchmark",
+      "benchmark_version": 2,
+      "iterations": 30,
+      "mean_ms": 134.799,
+      "median_ms": 132.084,
+      "min_ms": 121.393,
+      "max_ms": 167.895,
+      "stdev_ms": 9.824
     }
   ]
 }
