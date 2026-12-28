@@ -16,7 +16,7 @@
 
 - `swift build`
 - Use [build, test and snapshot commands](docs/ContributorCommands.md) for the affected targets.
-  For full verification run `swift test --no-parallel` and report any skipped scope.
+  For full verification, run `swift test --no-parallel -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors` and report any skipped scope.
 - See [macro and ownership contracts](CLAUDE.md#architecture) and
   [release evidence](CLAUDE.md#review-and-release-evidence) when those surfaces change.
 - `swift run InnoDI-DependencyGraph --root /path/to/project --root-pruning all`
