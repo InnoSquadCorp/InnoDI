@@ -405,9 +405,12 @@ nothing about the live setting.
      Ready snapshot …` step ends with the reason. That is a separate
      diagnosis, not a policy failure.
    - **CI Required** is still passing. After an edit it comes from a
-     `CI metadata-only` run. If it is pending or failed there, the pull request
-     did not meet the conditions in step 3 and needs a real validation: a new
-     commit, or closing and reopening.
+     `CI metadata-only` run. While that check is in progress, look at the
+     head's newest `CI validation` run with the command in step 3. If it is
+     still running, wait: the check passes once that validation succeeds. If
+     it has finished and does not meet the conditions in step 3, the check
+     will not pass. In that case, or once the check has failed, the pull
+     request needs a real validation: a new commit, or closing and reopening.
    - The scheduled coordinator run passes `ready-plan` again once every open
      pull request has a reporter run that started.
 
@@ -425,10 +428,17 @@ the forms it knows: a checkout `ref` other than the two above, a missing
 `persist-credentials: false`, any other checkout input such as `repository:`,
 any other action, `allow-unsafe-pr-checkout`, `gh pr checkout`, a `git fetch`,
 a pull request ref, the head branch name, and the pull request head, the whole
-pull request or the whole event payload in an expression outside a display
-label, in dot or index notation. It does not follow what a script does with the
+pull request, the whole event payload or the whole `github` context in an
+expression outside a display label, in dot or index notation. A display label
+is `run-name` or a step's `name`, not a line of a script that looks like one. A
+`uses` key in a quoted, escaped or explicit form and an expression that is not
+closed on its line are errors. It does not follow what a script does with the
 payload in `$GITHUB_EVENT_PATH`, and a spelling it does not recognize passes.
 Review every change to these three files by hand as well.
+
+Each change below also changes `Tools/tests/test_pull_request_target_policy.py`
+in the same pull request. The test holds the three paths and the five events as
+fixed expectations, and some of its negative controls name them.
 
 - Adding a trigger to one of the three workflows: add the event to the live
   policy first, then change the workflow and the record above in one pull
@@ -443,8 +453,9 @@ Review every change to these three files by hand as well.
   event any more. A workflow that stops declaring `pull_request_target` leaves
   `include`.
 
-The test fails until the workflows and the record agree. It cannot tell whether
-the live policy was changed, so verify that change with the commands above.
+The test fails until the workflows, the record and its own expectations agree.
+It cannot tell whether the live policy was changed, so verify that change with
+the commands above.
 
 ## Dependabot contract
 
