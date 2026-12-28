@@ -99,6 +99,10 @@ Before dispatching the `Release Gate` workflow:
 8. With Xcode 26.6 selected, build `InnoDISwiftUI` for the generic macOS, iOS,
    watchOS, tvOS, and visionOS destinations under complete strict concurrency,
    and reject warnings originating from an InnoDI source file.
+   - A release must also build and run on macOS 15, which installs only Xcode
+     26.0–26.3 (Swift 6.2). The Release Gate's `swift-6.2` scenario and CI's
+     Swift 6.2 lane run on a macOS 15 runner and fail on any other host. A
+     Swift 6.2 pass on a newer host is not macOS 15 evidence.
 9. Enforce the checked-in macro-performance baseline:
    - `Tools/measure-macro-performance.sh --enforce`
    - The 20% gate compares the fastest valid sample (`min_ms`) so shared-runner
