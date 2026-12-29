@@ -44,8 +44,10 @@ Mockable 0.6.4의 버전 범위와 충돌하며, 이후 버전은 603.0.2...604.
 | 생성된 runtime event 연결 | `DITraceContext`, `DIBoundedTraceBuffer` | <doc:RuntimeTracing> |
 
 Factory 파라미터 이름과 canonical direct-member `\Self.member` 경로가
-명시적 graph edge를 정의합니다. 임의의 factory 본문 참조를 자동 발견하지는
-않습니다. `validateDAG: false`는 제한된 escape hatch이며 ownership, 선언,
+한 컨테이너의 member 사이의 명시적 edge를 정의합니다. factory 본문의 다른
+참조는 그런 edge를 더하지 않습니다. 다른 컨테이너로 가는 edge는
+<doc:Validation>의 컨테이너 간 edge 절에 나열된 표기에서만 생기며, factory 안의
+`ChildContainer(...)` 호출도 그중 하나입니다. `validateDAG: false`는 제한된 escape hatch이며 ownership, 선언,
 effect 검사를 우회하는 옵션이 아닙니다. <doc:PolicyBoundaries>와
 <doc:PluginOptOut>을 참고하세요.
 

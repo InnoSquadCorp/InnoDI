@@ -27,8 +27,8 @@ final class ParserMock: Parser {
     }
     private(set) var parseCalls: [ParseCall] = []
     private var __innodi_parseIsStubbed = false
-    private var __innodi_parseResultStorage: Result<Int, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "parseResult"))
-    var parseResult: Result<Int, _InnoDIMockError> {
+    private var __innodi_parseResultStorage: _InnoDIMockResult<Int, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "parseResult"))
+    var parseResult: _InnoDIMockResult<Int, _InnoDIMockError> {
         get {
             __innodi_parseResultStorage
         }
@@ -71,8 +71,8 @@ final class ParserMock: Parser {
     }
     private(set) var decodeCalls: [DecodeCall] = []
     private var __innodi_decodeIsStubbed = false
-    private var __innodi_decodeResultStorage: Result<Int, LoadFailure>?
-    var decodeResult: Result<Int, LoadFailure>? {
+    private var __innodi_decodeResultStorage: _InnoDIMockResult<Int, LoadFailure>?
+    var decodeResult: _InnoDIMockResult<Int, LoadFailure>? {
         get {
             __innodi_decodeResultStorage
         }
@@ -95,8 +95,8 @@ final class ParserMock: Parser {
     }
     private(set) var checkCalls: [CheckCall] = []
     private var __innodi_checkIsStubbed = false
-    private var __innodi_checkResultStorage: Result<Void, LoadFailure>?
-    var checkResult: Result<Void, LoadFailure>? {
+    private var __innodi_checkResultStorage: _InnoDIMockResult<Void, LoadFailure>?
+    var checkResult: _InnoDIMockResult<Void, LoadFailure>? {
         get {
             __innodi_checkResultStorage
         }

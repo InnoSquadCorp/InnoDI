@@ -98,6 +98,10 @@ struct PluginManifestParityTests {
         #expect(source.contains("buildSystem: \"xcode\""))
         #expect(source.contains("findTuistWorkspaceRoot"))
         #expect(source.contains("tuistWorkspaceSources"))
+        // The Tuist fallback lists `Project.swift` so the coordinator can
+        // assign each source its module and the files join the signature.
+        #expect(source.contains("![\"Tuist.swift\", \"Workspace.swift\"].contains("))
+        #expect(!source.contains("[\"Project.swift\", \"Tuist.swift\", \"Workspace.swift\"]"))
         #expect(source.contains("dependencies: []"))
         #expect(source.contains("xcodeBuildVariant: true"))
         #expect(source.contains("ordersSwiftCompilation: primaryTarget is SwiftSourceModuleTarget"))

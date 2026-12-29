@@ -24,8 +24,8 @@ final class AsyncServiceMock: AsyncService {
     }
     private(set) var fetchCalls: [FetchCall] = []
     private var __innodi_fetchIsStubbed = false
-    private var __innodi_fetchResultStorage: Result<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "fetchResult"))
-    var fetchResult: Result<String, _InnoDIMockError> {
+    private var __innodi_fetchResultStorage: _InnoDIMockResult<String, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "fetchResult"))
+    var fetchResult: _InnoDIMockResult<String, _InnoDIMockError> {
         get {
             __innodi_fetchResultStorage
         }

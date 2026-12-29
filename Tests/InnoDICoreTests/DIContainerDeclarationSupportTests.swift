@@ -277,6 +277,84 @@ struct DIContainerDeclarationSupportTests {
                 == .unsupportedKind(name: "QualifiedContainer", kind: "class")
         )
     }
+
+    /// The graph CLI and the build plugin run without a compiler, so the
+    /// full-source preflight reports what the attached macro reports for a
+    /// stacked declaration: one error, at the second container attribute.
+    @Test("Tree collector reports stacked container macros at the second attribute")
+    func collectorReportsStackedContainerMacros() throws {
+        let source = """
+            @DIContainer
+            @DIContainerRole(role: ContainerRole.root)
+            struct RoleAfterContainer {}
+            @InnoDI.DIContainerRole(role: ContainerRole.root) @DIContainer struct ContainerAfterRole {}
+            @DIContainer @DIContainer(validateDAG: false) struct RepeatedContainer {}
+            @DIContainerRole(role: ContainerRole.root)
+            @DIContainerRole(role: ContainerRole.component)
+            struct RepeatedRole {}
+            @DIContainer
+            @DIContainer
+            final class StackedClass {}
+            @DIContainer @OtherDI.DIContainer struct ForeignSecondAttribute {}
+            @DIContainerRole(role: ContainerRole.root) struct SingleRole {}
+            """
+        let tree = Parser.parse(source: source)
+        let collector = DIContainerDeclarationSupportCollector()
+        collector.walk(tree)
+        let converter = SourceLocationConverter(fileName: "Stacked.swift", tree: tree)
+
+        #expect(
+            collector.issues.map(\.support) == [
+                .multipleContainerMacros(
+                    name: "RoleAfterContainer",
+                    attributes: ["@DIContainer", "@DIContainerRole"]
+                ),
+                .multipleContainerMacros(
+                    name: "ContainerAfterRole",
+                    attributes: ["@InnoDI.DIContainerRole", "@DIContainer"]
+                ),
+                .multipleContainerMacros(
+                    name: "RepeatedContainer",
+                    attributes: ["@DIContainer"]
+                ),
+                .multipleContainerMacros(
+                    name: "RepeatedRole",
+                    attributes: ["@DIContainerRole"]
+                ),
+                // A stacked unsupported kind reports only the stacking, as
+                // the macro does.
+                .multipleContainerMacros(
+                    name: "StackedClass",
+                    attributes: ["@DIContainer"]
+                ),
+            ]
+        )
+        let anchors = collector.issues.map {
+            let location = converter.location(for: $0.attributePosition)
+            return "\(location.line):\(location.column)"
+        }
+        #expect(anchors == ["2:1", "4:51", "5:14", "7:1", "10:1"])
+
+        let support = try #require(collector.issues.first?.support)
+        #expect(support.diagnosticCode == "container.multiple-container-macros")
+        #expect(
+            support.diagnosticMessage
+                == "'RoleAfterContainer' declares more than one container macro "
+                + "(@DIContainer and @DIContainerRole). A container uses exactly "
+                + "one container macro: keep @DIContainer for an ordinary "
+                + "container, or @DIContainerRole(role: ...) for a component, a "
+                + "root, or main-actor isolation, and move every argument onto "
+                + "that attribute."
+        )
+        #expect(support.remediation?.isEmpty == false)
+        #expect(!support.isSupported)
+        // The macro reports stacking itself; classification is unchanged.
+        let stacked = try firstDeclaration(
+            "@DIContainer @DIContainerRole(role: ContainerRole.root) struct S {}",
+            as: StructDeclSyntax.self
+        )
+        #expect(classifyDIContainerDeclaration(stacked) == .supported)
+    }
 }
 
 private func firstDeclaration<T: DeclSyntaxProtocol>(

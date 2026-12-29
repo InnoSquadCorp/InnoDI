@@ -18,9 +18,9 @@ breaking change 표는
 | 4.2 → 4.3 | Feature-root 헬퍼 통합 | 새 SwiftUI feature-root 헬퍼는 스택드 `@DIFeatureRoot` 대신 `@SubContainer(featureRoot:)` 또는 `featureRoots:`로 옮기세요. `@DIFeatureRoot`는 호환성 용도로 deprecated 상태로 남습니다. |
 | 4.x → 4.x+1 (experimental) | `@GenerateMock` opt-in | RFC 0001의 1-3단계는 **experimental**로 제공됩니다. Attribute는 안정적이지만 생성되는 mock 형태는 바뀔 수 있습니다. 도입은 opt-in입니다. <doc:AutoMock>을 참고하세요. |
 | 5.x → 6.0 | 명시적인 input과 container role 표기 | `@Provide(.input)`을 `@Input`으로, hierarchy/isolation marker를 `@DIContainerRole`로 바꾸세요. [5.x → 6.0](#5x--60-어휘)을 참고하세요. |
-| 7.0 → 7.1 | `@GenerateMock` 정식화(GA) | 대부분의 코드는 소스 변경이 필요 없습니다. 생성되는 mock 형태에도 semantic versioning이 적용됩니다. `@GenerateMock`은 이제 requirement 자체의 platform `@available`이 InnoDI 최소 platform보다 늦은 경우와 `Sendable`·`AnyObject`가 아닌 `where Self:` 상속을 거부합니다. `.shared` child의 hosted feature root는 `close:`가 deprecated되고, `InnoDI-Doctor`는 무시하던 옵션을 거부합니다. 모든 업그레이드 조치는 `CHANGELOG.md`에 있습니다. <doc:AutoMock>을 참고하세요. |
+| 7.0 → 7.1 | `@GenerateMock` 정식화(GA) | 대부분의 코드는 소스 변경이 필요 없습니다. 생성되는 mock 형태에도 semantic versioning이 적용됩니다. `@GenerateMock`은 이제 requirement 자체의 platform `@available`이 InnoDI 최소 platform보다 늦은 경우와 `Sendable`·`AnyObject`가 아닌 `where Self:` 상속을 거부합니다. `.shared` child의 hosted feature root는 `close:`가 deprecated되고, `InnoDI-Doctor`는 무시하던 옵션을 거부합니다. build plugin은 같은 이름의 `fileprivate`·Tuist module 컨테이너 때문에 모호하던 `Lazy`·`Provider` 인자를 통한 의존성 cycle을 이제 보고할 수 있고, 초기화 중에 해석된 `Lazy`·`Provider` handle의 trap 문구가 바뀌었습니다. build plugin 실패를 피하려고만 바꾼 이름과 root role은 되돌릴 수 있습니다. 모든 업그레이드 조치는 `CHANGELOG.md`에 있습니다. <doc:AutoMock>을 참고하세요. |
 | 6.x → 7.0 | Parent key path 정규화, 명시적 SwiftUI import, typed prewarm, 선택적 owned 비동기 수명 관리 | 서브컨테이너 parent key path를 `\Self.member`로 쓰고, `InnoDISwiftUI`를 import하는 파일에서 SwiftUI도 import하세요. `InnoDI-Migrate`가 둘 다 처리합니다. macOS target을 14로 올리고 host owner 관찰을 Observation으로 옮기세요. key path prewarm 호출은 직접 옮기세요. Owned preparation과 override helper는 선택적인 추가 API입니다. [6.x → 7.0](#6x--70)을 참고하세요. |
-| 4.x → 5.0 | 공개 계약 강화 | `concrete:`와 `@DIFeatureRoot`를 제거하고, 지원 선언 경계·MainActor 격리·검증·Graph JSON v2 변경에 맞춰 마이그레이션하세요. `@GenerateMock`는 독립된 GA 기준을 통과할 때까지 experimental 상태를 유지합니다. |
+| 4.x → 5.0 | 공개 계약 강화 | `concrete:`와 `@DIFeatureRoot`를 제거하고, 지원 선언 매트릭스, actor에 맞는 접근, graph JSON schema v2를 적용하세요. `@GenerateMock`는 독립된 GA 기준을 통과할 때까지 experimental 상태를 유지합니다. |
 
 표의 각 행은 과거 버전 사이의 변경이며 서로 바꿔 쓸 수 있는 현재 API 예제가
 아닙니다. 여러 버전을 건너뛴다면 해당하는 변경을 모두 적용하고 6.x → 7.0
@@ -570,10 +570,10 @@ metadata 생략과 구별됩니다. Key·순서·canonical contributor ID·contr
 선언한 lifetime은 graph 계약입니다. InnoDI는 factory body를 검사하거나 module
 member를 탐색하지 않고 암묵적 last-wins 규칙도 적용하지 않습니다.
 
-Graph JSON consumer는 schema v6로 옮겨야 합니다. v5는 v4 provider 계약에
+6.0에서 Graph JSON consumer는 schema v6로 옮겨야 합니다. v5는 v4 provider 계약에
 더해 각 factory parameter의 canonical provider ID와 eager/`Lazy`/`Provider`
-종류를 기록합니다. fixed/assisted child ownership도 child input ID와 parent
-provider ID의 binding pair를 직렬화합니다. v6는 collection kind, key, 순서,
+종류를 기록합니다. fixed/assisted child ownership도 canonical child input ID와
+parent provider ID의 binding pair를 직렬화합니다. v6는 collection kind, key, 순서,
 contributor ID, contributor lifetime을 추가합니다. 줄과 열 이동은 계속 진단
 metadata로만 취급하지만 endpoint, deferred kind, collection metadata 변경은
 계약 변경입니다. `--diff`는 이전 schema, binding 배열 누락, 잘못된 collection
@@ -688,8 +688,10 @@ InnoDI 소유 선언이라면 `@InnoDI.DIContainer`와 `@InnoDI.Provide`, 또는
 전체를 module-qualified 형태로 바꾼 뒤 다시 실행하세요. Scanner는 `.build`,
 `.git`, `.swiftpm`, nested Git repository를 건너뜁니다. Nested repository도
 바꿔야 한다면 해당 repository를 별도 `--root`로 지정하세요. `InnoDI-Doctor`도
-plugin 검사에서 nested repository를 제외하고, 자체 `Package.swift`가 있는
-nested package의 컨테이너는 그 package의 manifest로 검사합니다.
+plugin 검사와 그래프 검사에서 nested repository를 제외하고, 자체 `Package.swift`가
+있는 nested package의 컨테이너는 그 package의 manifest로 검사합니다.
+<doc:DiagnosticsGuide>는 모든 `migrate.*`·`doctor.*` 코드와 대처 방법을
+나열합니다.
 
 공개된 underscored `DIEnvironmentBridging` witness는 5.0에서 breaking rename이
 적용됩니다. `_innodiEnvironmentBridgeModifier()`를
@@ -853,13 +855,14 @@ struct FeatureContainer {
 ```
 
 `Type.self`와 literal `with:` key-path 배열은 명시적 autowiring 형태로 계속
-지원됩니다. 각 항목은 `with: [\Self.apiClient]`처럼 정확히 canonical
-direct-member 표기 `\Self.member`를 사용해야 하며 `with: []`도 유효합니다. 이름이
+지원됩니다. 공개 파라미터가 `[AnyKeyPath]`이므로 각 항목은
+`with: [\Self.apiClient]`처럼 정확히 canonical direct-member 표기
+`\Self.member`를 사용해야 하며 `with: []`도 유효합니다. 이름이
 있는 container, module-qualified, typealias root와 nested component, optional
 chaining, subscript, 계산된 원소는 거부됩니다. 이 형태는 동기 생성 provider만
 참조할 수 있습니다. 클로저가 아닌 `factory:` 표현식이나 property initializer는
-opaque zero-edge source로만 허용되며, 이 경우 qualified global/static 생성 symbol을
-사용하세요.
+opaque zero-edge source로만 허용되며, sibling wiring으로 오해되지 않도록 qualified
+global/static 생성 symbol을 사용하세요.
 
 효과는 edge에서 추론하지 않습니다. 이름 있는 root 파라미터나 `with:` key path가
 async provider를 가리키면 `asyncFactory:`를 사용하고, provider가 throw할 수 있으면

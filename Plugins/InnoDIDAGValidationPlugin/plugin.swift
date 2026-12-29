@@ -231,7 +231,10 @@ private struct XcodeWorkspaceAnalysisManifestProducer {
             // dependency graph. Preserve the full workspace source snapshot so
             // declaration and source-level DAG checks remain complete, while
             // leaving module-edge hierarchy validation to a topology-aware CI
-            // invocation.
+            // invocation. The snapshot also lists every `Project.swift`, so
+            // its bytes join the validation signature and Xcode reruns the
+            // gate when one changes; the coordinator reads them to assign each
+            // source its Tuist module and does not validate them as sources.
             targets = [
                 WorkspaceAnalysisTargetV1(
                     id: primaryTargetID,
@@ -1015,7 +1018,7 @@ private func tuistWorkspaceSources(
         }
         guard resourceValues.isRegularFile == true,
               isXcodeValidationSource(fileURL),
-              !["Project.swift", "Tuist.swift", "Workspace.swift"].contains(
+              !["Tuist.swift", "Workspace.swift"].contains(
                   fileURL.lastPathComponent
               ) else {
             continue

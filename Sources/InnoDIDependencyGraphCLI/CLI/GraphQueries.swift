@@ -197,7 +197,10 @@ private func providerMatches(
     nodes: [DependencyGraphNode],
     providers: [DependencyGraphProvider]
 ) -> [DependencyGraphProvider] {
-    let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+    let nodesByID = Dictionary(
+        nodes.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     return providers.filter { provider in
         guard let node = nodesByID[provider.containerID] else { return false }
         return provider.id == selector
@@ -229,7 +232,10 @@ private func renderProviderDependents(
     target: DependencyGraphProvider,
     providers: [DependencyGraphProvider]
 ) -> String {
-    let providersByID = Dictionary(uniqueKeysWithValues: providers.map { ($0.id, $0) })
+    let providersByID = Dictionary(
+        providers.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     var distances = [target.id: 0]
     var queue = [target.id]
     var cursor = 0
@@ -315,7 +321,8 @@ private func validateGraphJSONDocument(
         )
     }
     let providersByID = Dictionary(
-        uniqueKeysWithValues: document.providers.map { ($0.id, $0) }
+        document.providers.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
     )
     try validateGraphBindingReferences(document, providersByID: providersByID, path: path)
     for provider in document.providers {
@@ -595,7 +602,10 @@ private func renderWhyQuery(
         )
     }
 
-    let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+    let nodesByID = Dictionary(
+        nodes.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     var path: [DependencyGraphEdge] = []
     var cursor = target.id
     while let previous = predecessor[cursor] {

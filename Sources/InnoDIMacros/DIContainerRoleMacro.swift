@@ -41,6 +41,7 @@ public struct DIContainerRoleMacro: MemberMacro, MemberAttributeMacro, PeerMacro
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         guard let group = declaration.as(StructDeclSyntax.self),
+              !hasMultipleContainerMacros(group),
               parseDIContainerAttribute(group.attributes)?.role == .component,
               !hasHierarchyAttribute(named: "DIComponent", in: group.attributes) else {
             return []
@@ -59,7 +60,8 @@ public struct DIContainerRoleMacro: MemberMacro, MemberAttributeMacro, PeerMacro
         conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
     ) throws -> [ExtensionDeclSyntax] {
-        guard let options = parseDIContainerAttribute(declaration.attributes) else {
+        guard let options = parseDIContainerAttribute(declaration.attributes),
+              !hasMultipleContainerMacros(declaration) else {
             return []
         }
         if options.role == .component {

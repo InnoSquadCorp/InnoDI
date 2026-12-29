@@ -99,6 +99,14 @@ nonfunction 또는 optional-function type 형태는 안정적인 InnoDI 진단�
   sibling member를 참조할 수 없습니다. Root 클로저 파라미터 또는 qualified
   global/static symbol을 사용하세요.
 
+`@Provide` 인자는 클로저 리터럴이든 아니든 같은 module에 선언된 다른 컨테이너의
+생성된 initializer를 호출할 수 없습니다. Swift는 다른 매크로가 생성하는 member가
+보이기 전에 그 인자를 타입 검사하므로, 예를 들어 `'ChildContainer' cannot be
+constructed because it has no accessible initializers`를 보고합니다. child는
+`@SubContainer`로 mount하거나, `with:`를 쓴 `ChildContainer.self`, property
+initializer, child에 선언한 static factory method로 생성하세요. 다른 module에
+선언된 컨테이너는 바로 호출할 수 있습니다.
+
 ## Provider 효과 호환성
 
 Factory 효과는 명시적으로 선언하며 의존성에서 추론하지 않습니다. 비동기

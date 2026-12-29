@@ -20,7 +20,11 @@ let container = AppContainer(config: config, _innoDITrace: trace)
 
 The generated eager, on-demand, transient, async, component, sub-container,
 and override paths forward the context. With a target mapping, an event ID has
-the same `target::Container.member` shape as the graph. Without a mapping,
+the same `target::Container.member` shape as the graph. A container whose
+graph ID is file-qualified, because a same-named container in another file or
+Tuist module is accepted beside it, keeps that unqualified shape, so its event
+IDs do not match the graph, and `fileprivate` namesakes in one target share
+them. Without a mapping,
 InnoDI uses the reflected module-qualified container path and does not claim an
 exact graph match.
 

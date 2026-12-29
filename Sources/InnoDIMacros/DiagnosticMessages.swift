@@ -770,6 +770,21 @@ extension SimpleDiagnostic {
         )
     }
 
+    static func containerMultipleContainerMacros(
+        name: String,
+        attributes: [String]
+    ) -> Self {
+        // The full-source preflight reports the same text.
+        let support = DIContainerDeclarationSupport.multipleContainerMacros(
+            name: name,
+            attributes: attributes
+        )
+        return Self(
+            support.diagnosticMessage ?? "Unsupported stacked container macros.",
+            code: .containerMultipleContainerMacros
+        )
+    }
+
     static func containerUnmanagedStoredProperty(memberName: String) -> Self {
         Self(
             "Stored instance member '\(memberName)' is not managed by @DIContainer. Annotate every stored instance member with @Input, @Provide, or @SubContainer, or make it a computed or type property, so InnoDI can synthesize a complete initializer in 6.0.",

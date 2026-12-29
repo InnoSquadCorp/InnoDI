@@ -764,10 +764,24 @@ swift run InnoDI-DependencyGraph --root . --validate-dag
 디렉터리(`.build`, `.git` 등), 빌드·의존성 출력(`Derived`, `DerivedData`,
 `SourcePackages`, `Tuist/Dependencies`, `Pods`, `Carthage`), Xcode project와
 workspace 번들은 제외합니다. symbolic link로 도달한 파일은 실제 경로로 한 번만
-분석합니다. root 밖으로 해석되는 Swift 소스 link는 분석하지 않고 stderr 경고에
-이름을 표시합니다. 전체 목록은
+분석합니다. root 밖으로 해석되거나 대상이 존재하지 않는 Swift 소스 link는
+분석하지 않고 stderr 경고에 이름을 표시합니다. 전체 목록은
 [Global DAG Validation](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#global-dag-validation)을
 참고하세요.
+
+그래프는 sibling edge처럼 컨테이너 사이의 edge도 문법에서 읽습니다.
+`@SubContainer`, `@SubContainerFactory`, `Lazy<T>`나 `Provider<T>` factory
+파라미터, 그리고 `@Provide` 인자 안에서 자식 컨테이너 타입 이름을 부르는 호출이
+edge를 기록합니다. `with:`를 쓴 `Type.self`, property initializer,
+`.init(...)`, static factory method는 edge 없이 자식을 생성하므로 cycle 검출,
+`--unused`, root pruning은 그 생성을 보지 못합니다. 전체 표는
+[컨테이너 간 edge](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#컨테이너-간-edge)를
+참고하세요. module 이름이 없는 `--root`가 `Feature.ChildContainer`를 module로
+한정한 컨테이너로 읽는 경우도 그 표에 있습니다. 서로 다른 파일에 있는 같은
+이름의 file-private 컨테이너와 Xcode plugin snapshot에서 서로 다른 Tuist module에
+있는 같은 이름의 컨테이너는 별개의 컨테이너입니다. 이들의 identity는
+[Build Validation](Sources/InnoDI/InnoDI.docc/ko.lproj/Validation.md#build-validation)에
+설명되어 있습니다.
 
 그래프 포함 경로와 역방향 영향 범위를 확인하고 명시적 루트에서 도달하지
 못하는 컨테이너 찾기:
@@ -811,7 +825,10 @@ effect, canonical wiring, 명시적 collection 계약을 포함하며 source 줄
 생성된 eager, on-demand, transient, async, override, cache-hit, wait 경로가 이제
 자동으로 event를 보냅니다. runtime module에 target mapping이 있으면
 `providerID`는 schema-v6 graph ID와 일치하고, 없으면 reflection으로 얻은
-module-qualified container path를 사용합니다. `ownerID`는 컨테이너 인스턴스,
+module-qualified container path를 사용합니다. 다른 파일이나 Tuist module의 같은
+이름 컨테이너와 함께 받아들여져 graph ID가 파일로 한정된 컨테이너는 event에서
+한정하지 않은 형태를 유지하므로, 그 ID는 graph와 일치하지 않습니다.
+`ownerID`는 컨테이너 인스턴스,
 `generation`은 재생성 세대, `instanceID`는 start와 terminal/cache/wait event를
 연결합니다. wait event는 관련 provider와 instance도 기록합니다. InnoDI는
 service factory 내부에서 시작한 task를 추적하지 않습니다. 생성 코드 밖의
@@ -829,7 +846,9 @@ Swift package에서는 literal target source root와 plugin 배열을 parse하�
 문자열, 다른 target의 plugin이 누락을 가릴 수 없습니다. literal `path: "."`
 target은 package root의 source를 소유합니다. 자체 `Package.swift`가 있는 nested
 package의 컨테이너는 그 package의 manifest로 검사하고, nested Git repository는
-`InnoDI-Migrate`처럼 건너뜁니다. Dynamic manifest와 Tuist
+`InnoDI-Migrate`처럼 건너뜁니다. SwiftPM이 컴파일하지 않는 DocC catalog(`*.docc`)의
+Swift 파일은 target source가 아닙니다. plugin 검사와 `container.dependency-cycle`을
+보고하는 provider 그래프 검사는 같은 source를 판정합니다. Dynamic manifest와 Tuist
 target mapping은 healthy가 아니라 분석 불완전으로 남깁니다. migration 검사가 자기
 모듈 때문에 `migrate.unqualified-ownership-ambiguous`를 보고하면
 `InnoDI-Migrate`에 주는 `--trust-module <name>` 옵션을 그대로 넘기고,
@@ -911,7 +930,7 @@ Codex/Claude Code 단독 설치, 관리 원칙, 현재 평가 범위는
 - [Examples/README.md](Examples/README.md)
 - [Examples/SwiftUIExample](Examples/SwiftUIExample)
 - [Examples/PreviewInjectionExample](Examples/PreviewInjectionExample)
-- [Sources/InnoDIExamples/main.swift](Sources/InnoDIExamples/main.swift)
+- [Examples/SampleApp](Examples/SampleApp)
 - [InnoSample](https://github.com/InnoSquadCorp/InnoSample): InnoDI를 InnoFlow,
   InnoNetwork, InnoRouter와 함께 쓰는 멀티 모듈 Tuist 앱
 

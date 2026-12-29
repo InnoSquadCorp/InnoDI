@@ -345,11 +345,21 @@ internal func overrideCheckStmt(overrideName: String) -> CodeBlockItemSyntax {
 /// safe to share. Swift must check any capture by asynchronous work, just as it
 /// checks the public non-Sendable wrappers. Generated initializers finish all
 /// bindings before admitting their own asynchronous work.
+///
+/// Validation rejects a handle called directly in a factory body, but not one
+/// a factory hands to code that calls it, such as the initializer of the value
+/// it constructs. That user ordering mistake resolves the cell before its
+/// value or resolver exists, so the trap names the member and the fix.
 internal func makeDeferredCellSupportDecl() -> DeclSyntax {
     let declaration: DeclSyntax = """
         final class _InnoDIDeferredCell<T> {
+            private let member: String
             private var value: T?
             private var resolver: (() -> T)?
+
+            init(member: String) {
+                self.member = member
+            }
 
             func storeValue(_ value: T) {
                 self.value = value
@@ -364,7 +374,7 @@ internal func makeDeferredCellSupportDecl() -> DeclSyntax {
                     if let resolver {
                         return resolver()
                     }
-                    return InnoDI._innoDITrap("InnoDI codegen invariant violated: deferred dependency resolved before initialization completed.")
+                    return InnoDI._innoDITrap("InnoDI: '\\(member)' was resolved through a Lazy or Provider handle while its container was still initializing, before '\\(member)' was available. Store the handle and call it only after the container's initializer returns, not in a factory or in code that a factory runs, such as the initializer of the value it constructs.")
                 }
                 return value
             }
@@ -381,11 +391,21 @@ internal func makeDeferredCellSupportDecl() -> DeclSyntax {
 /// binding, wrappers created after container-init can read the value safely
 /// without any mutable capture.
 internal func makeLazyCellDecl(name: String, type: TypeSyntax) -> DeclSyntax {
-    makeDeferredCellDecl(cellName: "_innoDILazyCell_\(name)", type: type)
+    makeDeferredCellDecl(
+        cellName: "_innoDILazyCell_\(name)",
+        memberName: name,
+        type: type
+    )
 }
 
-/// Builds a `let <cellName> = _InnoDIDeferredCell<Type>()` local binding.
-internal func makeDeferredCellDecl(cellName: String, type: TypeSyntax) -> DeclSyntax {
+/// Builds a `let <cellName> = _InnoDIDeferredCell<Type>(member: "<memberName>")`
+/// local binding. Member names are unescaped Swift identifiers, so they never
+/// need escaping inside the string literal.
+internal func makeDeferredCellDecl(
+    cellName: String,
+    memberName: String,
+    type: TypeSyntax
+) -> DeclSyntax {
     let genericClause = GenericArgumentClauseSyntax(
         arguments: GenericArgumentListSyntax([
             GenericArgumentSyntax(argument: .type(type.trimmed))
@@ -399,7 +419,13 @@ internal func makeDeferredCellDecl(cellName: String, type: TypeSyntax) -> DeclSy
             )
         ),
         leftParen: .leftParenToken(),
-        arguments: LabeledExprListSyntax([]),
+        arguments: LabeledExprListSyntax([
+            LabeledExprSyntax(
+                label: .identifier("member"),
+                colon: .colonToken(trailingTrivia: .space),
+                expression: ExprSyntax(StringLiteralExprSyntax(content: memberName))
+            )
+        ]),
         rightParen: .rightParenToken()
     )
 

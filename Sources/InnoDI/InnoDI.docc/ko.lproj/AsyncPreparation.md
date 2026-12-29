@@ -36,8 +36,13 @@ let report = try await plan.prepare(["App.profile"])
 ``DIAsyncPreparationPlan/retry(_:)``로 재시도합니다. 실패 provider와 선택된
 downstream만 함께 새 generation으로 전환하고 준비된 부모 의존성은 유지합니다.
 영향 범위에 실행 중이거나 닫힌 provider가 있으면 아무 generation도 바꾸기 전에
-재시도를 거부합니다. 개별 ``DIAsyncScope/retry()``는 해당 scope가 실패했거나
-소유 작업이 취소된 뒤에만 호출합니다.
+재시도를 거부합니다. 방금 취소한 provider를 아직 기다리는 downstream provider도
+여기에 해당합니다. ``DIAsyncScope/cancel()``은 반환 전에 자기 scope만
+`cancelled`로 바꾸고, downstream scope는 자신의 작업이 반환될 때 `cancelled`가
+됩니다. 재시도 전에 실행 중인 downstream scope도 함께 취소하거나, 각 scope의
+`value()` 읽기가 그 scope가 정리된 뒤 `CancellationError`를 던질 때까지
+기다리세요. 개별 ``DIAsyncScope/retry()``는 해당 scope가 실패했거나 소유 작업이
+취소된 뒤에만 호출합니다.
 
 재시도는 선택된 `DIAsyncScope`를 provider ID 순서대로 예약한 뒤 상태를
 검증합니다. 영향받는 generation을 모두 변경한 후 예약을 해제하며,

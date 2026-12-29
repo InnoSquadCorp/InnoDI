@@ -25,7 +25,8 @@ The build layer matches:
 - extension `init` declarations by normalized extended type path
 
 The plugin's snapshot holds the target being built and every target it depends
-on, and the match stays inside one target: an extension `init` counts only
+on (in a native Xcode project only the built target; see
+<doc:IntegrationGuide>), and the match stays inside one target: an extension `init` counts only
 against a container declared in the extension's own target. A type in another
 target that shares a container's name keeps its extension initializers. An
 initializer that another module adds to a container must delegate through

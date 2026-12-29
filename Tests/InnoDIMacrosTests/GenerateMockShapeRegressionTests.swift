@@ -380,6 +380,236 @@ struct GenerateMockShapeRegressionTests {
         #expect(peer.contains("func u<T>(_ x: [some Sequence<Int>], _ y: T) -> Int"))
     }
 
+    // MARK: - Reserved Result alias
+
+    @Test("Throwing stub slots use InnoDI's reserved Result alias")
+    func reservedResultAliasSnapshot() {
+        assertMacroExpansionSnapshot(
+            """
+            enum Search {
+                struct Result { let id: Int }
+                enum Failure: Swift.Error { case offline }
+                @GenerateMock
+                protocol Engine {
+                    func count() -> Int
+                    func find() throws -> Int
+                    func first() throws(Failure) -> Int
+                    func clear() throws(Failure)
+                }
+                @GenerateMock
+                protocol SharedEngine: Sendable {
+                    func count() -> Int
+                    func find() throws -> Int
+                    func first() throws(Failure) -> Int
+                    func clear() throws(Failure)
+                }
+            }
+            """,
+            matches: "reservedResultAlias",
+            macros: Self.macros
+        )
+    }
+
+    @Test("No generated slot spells the standard Result by name", arguments: [
+        "",
+        ": Sendable",
+    ])
+    func noBareResultSpelling(_ inheritance: String) throws {
+        let (peer, diagnostics) = try expand("""
+            @GenerateMock
+            protocol Slots\(inheritance) {
+                func value() -> Int
+                func find() throws -> Int
+                func ping() throws
+                func first() throws(Failure) -> Int
+                func clear() async throws(Failure)
+            }
+            """)
+        #expect(diagnostics.isEmpty)
+        #expect(peer.contains("_InnoDIMockResult<Int, _InnoDIMockError>"))
+        #expect(peer.contains("_InnoDIMockResult<Int, Failure>?"))
+        #expect(peer.contains("_InnoDIMockResult<Void, Failure>?"))
+        #expect(peer.range(of: #"(?<![A-Za-z_])Result<"#, options: .regularExpression) == nil)
+    }
+
+    // MARK: - Requirement attributes on the witness
+
+    @Test("The witness repeats attributes that change how a call is diagnosed")
+    func witnessAttributesSnapshot() {
+        assertMacroExpansionSnapshot(
+            """
+            @GenerateMock
+            protocol Store {
+                @discardableResult func save(_ value: Int) -> Int
+                @discardableResult func load() async throws -> Int
+                @discardableResult func fetch() throws(Failure) -> Int
+                @discardableResult func make<T>(_ value: T) -> T
+                @preconcurrency func run(_ body: @escaping @Sendable () -> Void)
+                @_disfavoredOverload func pick(_ value: Int) -> Int
+                func pick(_ value: Int) -> String
+                @available(*, deprecated) func old() -> Int
+                @available(*, noasync) func blocking()
+            }
+            @GenerateMock
+            protocol SharedStore: Sendable {
+                @discardableResult func save(_ value: Int) -> Int
+                @discardableResult func fetch() throws(Failure) -> Int
+                @preconcurrency func run(_ body: @escaping @Sendable () -> Void)
+                func touch()
+            }
+            """,
+            matches: "witnessAttributes",
+            macros: Self.macros
+        )
+    }
+
+    @Test("Attributes that only add diagnostics, or that Void makes redundant, stay on the requirement")
+    func witnessAttributesLeftOnRequirement() throws {
+        let (peer, diagnostics) = try expand("""
+            @GenerateMock
+            protocol Store {
+                @discardableResult func touch()
+                @available(*, deprecated) @discardableResult func old() -> Int
+                @available(*, noasync) func blocking()
+            }
+            """)
+        #expect(diagnostics.isEmpty)
+        #expect(peer.contains("    func touch() {"))
+        #expect(peer.contains("@discardableResult func old() -> Int {"))
+        #expect(peer.contains("    func blocking() {"))
+        #expect(!peer.contains("@available"))
+    }
+
+    // MARK: - Throws clauses read from syntax
+
+    @Test("A typed throws clause means the same with a space, a line break, or a comment", arguments: [
+        ("", "throws (Failure)"),
+        ("", "throws(\n        Failure\n    )"),
+        ("", "throws /* typed */ (Failure)"),
+        (": Sendable", "throws (Failure)"),
+        (": Sendable", "throws(\n        Failure\n    )"),
+    ])
+    func typedThrowsSpellings(_ inheritance: String, _ clause: String) throws {
+        func source(_ clause: String) -> String {
+            """
+            @GenerateMock
+            protocol Loader\(inheritance) {
+                func load() async \(clause) -> Int
+                func clear() \(clause)
+            }
+            """
+        }
+        let (peer, diagnostics) = try expand(source(clause))
+        let (control, controlDiagnostics) = try expand(source("throws(Failure)"))
+        #expect(diagnostics.isEmpty)
+        #expect(controlDiagnostics.isEmpty)
+        #expect(peer == control)
+        #expect(peer.contains("func load() async throws(Failure) -> Int {"))
+        #expect(peer.contains("_InnoDIMockResult<Int, Failure>?"))
+    }
+
+    @Test("throws(any Error) keeps a typed slot", arguments: ["", ": Sendable"])
+    func typedAnyErrorThrows(_ inheritance: String) throws {
+        let (peer, diagnostics) = try expand("""
+            @GenerateMock
+            protocol Loader\(inheritance) { func load() throws(any Error) -> Int }
+            """)
+        #expect(diagnostics.isEmpty)
+        #expect(peer.contains("func load() throws(any Error) -> Int {"))
+        #expect(peer.contains("_InnoDIMockResult<Int, any Error>?"))
+        #expect(peer.contains("try result.get()"))
+    }
+
+    @Test("throws(Never) reads its stored result without try", arguments: [
+        ("", "Never"),
+        ("", "Swift.Never"),
+        (": Sendable", "Never"),
+        (": Sendable", "Swift.Never"),
+    ])
+    func typedNeverThrows(_ inheritance: String, _ never: String) throws {
+        let (peer, diagnostics) = try expand("""
+            @GenerateMock
+            protocol Loader\(inheritance) {
+                func load() throws(\(never)) -> Int
+                func clear() async throws(\(never))
+            }
+            """)
+        #expect(diagnostics.isEmpty)
+        #expect(peer.contains("func load() throws(\(never)) -> Int {"))
+        #expect(peer.contains("_InnoDIMockResult<Int, \(never)>?"))
+        #expect(peer.contains("return result.get()"))
+        #expect(!peer.contains("try result.get()"))
+    }
+
+    @Test("rethrows and generic typed throws still fail closed", arguments: [
+        "func run(_ body: @escaping () throws -> Void) rethrows",
+        "func decode<T>(_ type: T.Type) throws (Failure) -> T",
+        "func decode<T>(_ type: T.Type) throws(Failure) -> T",
+    ])
+    func unsupportedThrowsClauses(_ requirement: String) throws {
+        let source = "@GenerateMock\nprotocol Loader {\n\(requirement)\n}"
+        assertMacroExpansionDiagnosticCodes(
+            source,
+            expectedCodes: [Self.unsupportedMember],
+            macros: Self.macros
+        )
+        let (peer, _) = try expand(source)
+        #expect(peer.isEmpty)
+    }
+
+    // MARK: - One-line names for rejected members
+
+    @Test("A rejected #if block or multi-line member is named on one line", arguments: [
+        (
+            """
+            func a() -> Int
+            #if DEBUG
+            func debugOnly() -> Int
+            var flag: Bool { get }
+            #else
+            func releaseOnly()
+            #endif
+            """,
+            "unsupported: debugOnly (inside #if DEBUG). "
+        ),
+        (
+            """
+            #if os(macOS) && DEBUG
+            #if canImport(AppKit)
+            var window: Int { get }
+            #endif
+            #elseif os(iOS)
+            func phone()
+            #endif
+            #if canImport(UIKit)
+            #endif
+            """,
+            "unsupported: window (inside #if os(macOS) && DEBUG), #if canImport(UIKit). "
+        ),
+        (
+            """
+            init(
+                a: Int,
+                b: Int
+            )
+            """,
+            "unsupported: init(a: Int, b: Int). "
+        ),
+    ])
+    func rejectedMemberNamesAreOneLine(_ members: String, _ listed: String) throws {
+        let source = "@GenerateMock\nprotocol Gated {\n\(members)\n}"
+        assertMacroExpansionDiagnosticCodes(
+            source,
+            expectedCodes: [Self.unsupportedMember],
+            macros: Self.macros
+        )
+        let (peer, diagnostics) = try expand(source)
+        let message = try #require(diagnostics.first?.message)
+        #expect(peer.isEmpty)
+        #expect(message.contains(listed))
+        #expect(!message.contains("\n"))
+    }
+
     private func expand(_ source: String) throws -> (String, [Diagnostic]) {
         let parsed = Parser.parse(source: source)
         let declaration = try #require(parsed.statements.compactMap {

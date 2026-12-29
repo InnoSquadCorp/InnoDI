@@ -28,6 +28,8 @@ while iterating. Run the full serial suite before reporting full verification.
    - source doc comments that feed Quick Help and DocC
 2. `InnoDIMacros`
    - container generation, validation, diagnostics, SwiftUI helper macros
+   - generated mocks spell `_InnoDIMockError` and `_InnoDIMockResult`, never
+     bare `Error` or `Result`, which a user type of that name would capture
 3. `InnoDICore`
    - shared parsing and graph utilities
 4. `InnoDIBuildSupport`
@@ -36,6 +38,16 @@ while iterating. Run the full serial suite before reporting full verification.
      among them, so key semantic lookups by declaring target, not by an
      unqualified path, and never build them with
      `Dictionary(uniqueKeysWithValues:)`, which traps on a repeated path
+   - same-named containers that Swift accepts stay apart: file-private
+     namesakes in different files, and Tuist-fallback modules read from
+     `Project.swift`. Graph identities and hierarchy validation share the
+     file-private rule in `InnoDICore/FileScopedDeclarations.swift`
+   - a prune removes another signature's directory only under that
+     directory's lock; `<lock>.recovering` holds its recoverer's metadata and
+     is taken over by the lock's own staleness rule; `acquireLock` reports
+     contention when the path no longer names the file it locked
+   - Xcode reports no target dependencies to build-tool plugins, so the native
+     Xcode producer must not infer them from project targets
 5. `InnoDIWorkspaceAnalysis`, `InnoDIDependencyGraphCore`, `InnoDIDependencyGraphCLI`
    - full-source analysis, graph collection/query/contracts, JSON/Mermaid/DOT/ASCII rendering
    - `InnoDI-DependencyGraph` is the executable entry point
@@ -50,6 +62,10 @@ while iterating. Run the full serial suite before reporting full verification.
 7. `InnoDITesting`, `InnoDIMigrationCore`, `InnoDIDoctorCore`
    - test support, migration planning/rollback, and project diagnostics
    - `InnoDI-Migrate`, `InnoDI-Doctor`, and `InnoDI-DeferredAliasScan` are CLI tools
+   - Doctor's plugin and graph checks skip `*.docc` catalogs and nested Git
+     repositories; Migrate skips nested repositories only. Every `doctor.*`
+     and `migrate.*` code the tools print needs an entry in both
+     `DiagnosticsGuide` articles (`ToolDiagnosticsGuideSyncTests`)
 
 ### `@DIContainer`
 
@@ -63,7 +79,10 @@ isolation configuration:
 
 Use named `ContainerRole` tokens, not arbitrary strings. Do not restore the
 old `@DIContainer(root:mainActor:)` grammar. `validateDAG:` is also accepted on
-the role macro. A declaration uses one container macro, not both.
+the role macro. A declaration uses one container macro: two, or one written
+twice, is the `container.multiple-container-macros` error, which the macro and
+the build-plugin and graph-CLI preflight read from `InnoDICore`'s
+`DIContainerDeclarationSupportCollector`.
 
 `@DIContainer` synthesizes:
 
@@ -216,7 +235,10 @@ scanning a non-closure factory expression, property initializer, nested
 closure, or arbitrary identifier. Non-closure factories and property
 initializers are opaque zero-edge sources and must not reference sibling
 container members; use a root closure parameter, or a qualified global/static
-construction symbol when no DI edge is intended.
+construction symbol when no DI edge is intended. A `@Provide` argument cannot
+call a same-module container's generated initializer (Swift reports no
+accessible initializers), so a fixture that calls a child container there puts
+the child in another module.
 
 Factory effects are explicit. Validate effect compatibility on every explicit
 sibling edge even when the container uses `validateDAG: false`.

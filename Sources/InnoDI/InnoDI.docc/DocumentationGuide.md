@@ -43,7 +43,10 @@ before selecting another macro package.
 | Correlate generated runtime events | `DITraceContext`, `DIBoundedTraceBuffer` | <doc:RuntimeTracing> |
 
 Factory parameter names and canonical direct-member `\Self.member` paths define
-explicit graph edges. Arbitrary factory-body references are not discovered.
+the explicit edges between members of a container. Other references in a
+factory body add no such edge. An edge to another container comes only from
+the spellings that the Container Edges section of <doc:Validation> lists,
+which include a `ChildContainer(...)` call in a factory.
 `validateDAG: false` is a limited escape hatch, not permission to bypass
 ownership, declaration or effect checks; see <doc:PolicyBoundaries> and
 <doc:PluginOptOut>.

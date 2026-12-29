@@ -53,20 +53,22 @@ func renderFunctionMock(
     if function.modifiers.contains(where: { $0.name.text != "mutating" }) {
         return nil
     }
-    if hasUnsupportedThrowsClause(function.signature) {
-        return nil
+    let throwsClause: MockThrowsClause?
+    if let clause = function.signature.effectSpecifiers?.throwsClause {
+        guard let supported = MockThrowsClause(clause) else { return nil }
+        throwsClause = supported
+    } else {
+        throwsClause = nil
     }
     let isGeneric = function.genericParameterClause != nil
-    if isGeneric,
-       typedThrowsFailureType(
-           function.signature.effectSpecifiers?.throwsClause?.trimmedDescription
-       ) != nil {
+    if isGeneric, throwsClause?.typedFailure != nil {
         return nil
     }
     if concurrent {
         guard !isGeneric else { return nil }
         return renderConcurrentTypedFunctionMock(
             function: function,
+            throwsClause: throwsClause,
             names: names,
             stateNames: stateNames
         )
@@ -74,11 +76,17 @@ func renderFunctionMock(
     if isGeneric {
         return renderGenericFunctionMock(function: function, names: names, stateNames: stateNames)
     }
-    return renderTypedFunctionMock(function: function, names: names, stateNames: stateNames)
+    return renderTypedFunctionMock(
+        function: function,
+        throwsClause: throwsClause,
+        names: names,
+        stateNames: stateNames
+    )
 }
 
 private func renderConcurrentTypedFunctionMock(
     function: FunctionDeclSyntax,
+    throwsClause: MockThrowsClause?,
     names: MockFunctionNames,
     stateNames: MockStateNames
 ) -> RenderedFunctionMock? {
@@ -89,9 +97,9 @@ private func renderConcurrentTypedFunctionMock(
     let state = scope.member(stateNames.concurrentState)
     let signature = function.signature
     let isAsync = signature.effectSpecifiers?.asyncSpecifier != nil
-    let throwsSpelling = signature.effectSpecifiers?.throwsClause?.trimmedDescription
+    let throwsSpelling = throwsClause?.spelling
     let isThrowing = throwsSpelling != nil
-    let typedFailure = typedThrowsFailureType(throwsSpelling)
+    let typedFailure = throwsClause?.typedFailure
 
     let baseName = function.name.text
     let parameters = signature.parameterClause.parameters
@@ -149,7 +157,7 @@ private func renderConcurrentTypedFunctionMock(
     if let typedFailure {
         let box = "__innodi_\(names.resultProperty)Box"
         let successType = returnsVoid ? "Void" : storableReturnType
-        let resultType = "Result<\(successType), \(typedFailure)>?"
+        let resultType = "\(mockResultType)<\(successType), \(typedFailure)>?"
         members.append("""
             private let \(raw: box) = InnoDITesting.DIConcurrentValueBox<\(raw: resultType)>(nil)
             private let \(raw: stubbedBox) = InnoDITesting.DIConcurrentValueBox(false)
@@ -169,9 +177,9 @@ private func renderConcurrentTypedFunctionMock(
         if isThrowing {
             let box = "__innodi_\(names.resultProperty)Box"
             members.append("""
-                private let \(raw: box) = InnoDITesting.DIConcurrentValueBox<Result<\(raw: storableReturnType), \(raw: mockErrorType)>>(.failure(\(raw: stateNames.notStubbedError)(selector: \(literal: names.resultProperty))))
+                private let \(raw: box) = InnoDITesting.DIConcurrentValueBox<\(raw: mockResultType)<\(raw: storableReturnType), \(raw: mockErrorType)>>(.failure(\(raw: stateNames.notStubbedError)(selector: \(literal: names.resultProperty))))
                 private let \(raw: stubbedBox) = InnoDITesting.DIConcurrentValueBox(false)
-                var \(raw: names.resultProperty): Result<\(raw: storableReturnType), \(raw: mockErrorType)> {
+                var \(raw: names.resultProperty): \(raw: mockResultType)<\(raw: storableReturnType), \(raw: mockErrorType)> {
                     get { \(raw: state).withCriticalRegion { _ in \(raw: box).snapshot() } }
                     set {
                         \(raw: state).withCriticalRegion { _ in
@@ -235,7 +243,7 @@ private func renderConcurrentTypedFunctionMock(
                 guard let \(raw: result) else {
                     preconditionFailure("\(raw: names.resultProperty) was not set on \\(Self.self) before \(raw: baseName) was invoked")
                 }
-                return try \(raw: result).get()
+                return \(raw: typedResultTryPrefix(throwsClause))\(raw: result).get()
         """
     } else if !returnsVoid {
         if isThrowing {
@@ -286,8 +294,9 @@ private func renderConcurrentTypedFunctionMock(
         bodyItems[0] = first.with(\.leadingTrivia, .newline)
     }
     let invocationBody = CodeBlockItemListSyntax(captures + bodyItems)
+    let attributes = mockWitnessAttributePrefix(function, returnsVoid: returnsVoid)
     members.append("""
-        func \(raw: baseName)(\(parameterList))\(raw: effectsRendered)\(raw: returnFragment) {
+        \(raw: attributes)func \(raw: baseName)(\(parameterList))\(raw: effectsRendered)\(raw: returnFragment) {
     \(invocationBody)
         }
     """)
@@ -310,15 +319,16 @@ private func renderConcurrentTypedFunctionMock(
 
 private func renderTypedFunctionMock(
     function: FunctionDeclSyntax,
+    throwsClause: MockThrowsClause?,
     names: MockFunctionNames,
     stateNames: MockStateNames
 ) -> RenderedFunctionMock? {
     let scope = MockFunctionScope(function)
     let signature = function.signature
     let isAsync = signature.effectSpecifiers?.asyncSpecifier != nil
-    let throwsSpelling = signature.effectSpecifiers?.throwsClause?.trimmedDescription
+    let throwsSpelling = throwsClause?.spelling
     let isThrowing = throwsSpelling != nil
-    let typedFailure = typedThrowsFailureType(throwsSpelling)
+    let typedFailure = throwsClause?.typedFailure
 
     let baseName = function.name.text
     let parameters = signature.parameterClause.parameters
@@ -358,7 +368,7 @@ private func renderTypedFunctionMock(
         """)
         if let typedFailure {
             let storage = "__innodi_\(names.resultProperty)Storage"
-            let type = "Result<\(storableReturnType), \(typedFailure)>?"
+            let type = "\(mockResultType)<\(storableReturnType), \(typedFailure)>?"
             members.append("""
                 private var \(raw: storage): \(raw: type)
             """)
@@ -374,19 +384,20 @@ private func renderTypedFunctionMock(
             resetStubStatements.append("\(raw: storage) = nil")
             resetStubStatements.append("\(raw: stubbedStorage) = false")
         } else if isThrowing {
-            // `Result<T, Error>` keeps the typed `throw` lossy but lets the
+            // `_InnoDIMockResult<T, _InnoDIMockError>`, the standard
+            // `Result<T, any Error>`, keeps the typed `throw` lossy but lets the
             // mock author choose between `.success(value)` and `.failure(error)`
             // with a single assignment. The default failure prompts the test
             // author with the missing stub identifier through the nested
             // `_InnoDIMockNotStubbed` error.
             let storage = "__innodi_\(names.resultProperty)Storage"
             members.append("""
-                private var \(raw: storage): Result<\(raw: storableReturnType), \(raw: mockErrorType)> = .failure(\(raw: stateNames.notStubbedError)(selector: \(literal: names.resultProperty)))
+                private var \(raw: storage): \(raw: mockResultType)<\(raw: storableReturnType), \(raw: mockErrorType)> = .failure(\(raw: stateNames.notStubbedError)(selector: \(literal: names.resultProperty)))
             """)
             members.append(
                 computedStubProperty(
                     name: names.resultProperty,
-                    type: "Result<\(storableReturnType), \(mockErrorType)>",
+                    type: "\(mockResultType)<\(storableReturnType), \(mockErrorType)>",
                     storage: storage,
                     stubbedStorage: stubbedStorage
                 )
@@ -416,12 +427,12 @@ private func renderTypedFunctionMock(
         let storage = "__innodi_\(names.resultProperty)Storage"
         members.append("""
             private var \(raw: stubbedStorage) = false
-            private var \(raw: storage): Result<Void, \(raw: typedFailure)>?
+            private var \(raw: storage): \(raw: mockResultType)<Void, \(raw: typedFailure)>?
         """)
         members.append(
             computedStubProperty(
                 name: names.resultProperty,
-                type: "Result<Void, \(typedFailure)>?",
+                type: "\(mockResultType)<Void, \(typedFailure)>?",
                 storage: storage,
                 stubbedStorage: stubbedStorage,
                 nilMeansMissing: true
@@ -464,7 +475,7 @@ private func renderTypedFunctionMock(
                 guard let result = \(raw: scope.member(names.resultProperty)) else {
                     preconditionFailure("\(raw: names.resultProperty) was not set on \\(Self.self) before \(raw: baseName) was invoked")
                 }
-                return try result.get()
+                return \(raw: typedResultTryPrefix(throwsClause))result.get()
         """
     } else if !returnsVoid {
         if isThrowing {
@@ -496,8 +507,9 @@ private func renderTypedFunctionMock(
     } else {
         body = record
     }
+    let attributes = mockWitnessAttributePrefix(function, returnsVoid: returnsVoid)
     members.append("""
-        func \(raw: baseName)(\(parameterList))\(raw: effectSpecifiersJoined)\(raw: returnFragment) {
+        \(raw: attributes)func \(raw: baseName)(\(parameterList))\(raw: effectSpecifiersJoined)\(raw: returnFragment) {
     \(body)
         }
     """)
@@ -612,8 +624,9 @@ private func renderGenericFunctionMock(
                 return \(raw: value)
         """
     }
+    let attributes = mockWitnessAttributePrefix(function, returnsVoid: returnsVoid)
     members.append("""
-        func \(raw: baseName)\(raw: genericParameterClause)(\(parameterList))\(raw: effectSpecifiersJoined)\(raw: returnFragment)\(raw: genericWhereClause) {
+        \(raw: attributes)func \(raw: baseName)\(raw: genericParameterClause)(\(parameterList))\(raw: effectSpecifiersJoined)\(raw: returnFragment)\(raw: genericWhereClause) {
     \(body)
         }
     """)
@@ -967,25 +980,94 @@ private func effectInvocationPrefix(isAsync: Bool, isThrowing: Bool) -> String {
     return tokens.isEmpty ? "" : tokens.joined(separator: " ") + " "
 }
 
-private func hasUnsupportedThrowsClause(_ signature: FunctionSignatureSyntax) -> Bool {
-    guard let throwsClause = signature.effectSpecifiers?.throwsClause else {
-        return false
+/// A requirement's `throws` clause, read from its syntax, so `throws (E)`, a
+/// clause split across lines, and a comment inside it mean what they mean to
+/// Swift.
+private struct MockThrowsClause {
+    /// `throws`, or `throws(Failure)` for a typed clause.
+    let spelling: String
+    /// The typed failure, or `nil` for an untyped `throws`.
+    let typedFailure: String?
+    /// Whether the typed failure is spelled `Never` or `Swift.Never`. Getting
+    /// such a stored result cannot throw, so the witness reads it without
+    /// `try`.
+    let neverThrows: Bool
+
+    /// `nil` for `rethrows`, which the macro does not mock, and for a typed
+    /// clause without a failure type.
+    init?(_ clause: ThrowsClauseSyntax) {
+        guard clause.throwsSpecifier.tokenKind == .keyword(.throws) else {
+            return nil
+        }
+        guard clause.leftParen != nil || clause.type != nil else {
+            spelling = "throws"
+            typedFailure = nil
+            neverThrows = false
+            return
+        }
+        guard let type = clause.type, !type.is(MissingTypeSyntax.self) else {
+            return nil
+        }
+        let failure = type.trimmedDescription
+        spelling = "throws(\(failure))"
+        typedFailure = failure
+        neverThrows = isMockNeverType(type)
     }
-    let spelling = throwsClause.trimmedDescription
-    return spelling != "throws" && typedThrowsFailureType(spelling) == nil
 }
 
-private func typedThrowsFailureType(_ spelling: String?) -> String? {
-    guard let spelling,
-          spelling.hasPrefix("throws("),
-          spelling.hasSuffix(")") else {
-        return nil
+private func isMockNeverType(_ type: TypeSyntax) -> Bool {
+    if let identifier = type.as(IdentifierTypeSyntax.self) {
+        return identifier.name.text == "Never" && identifier.genericArgumentClause == nil
     }
-    let start = spelling.index(spelling.startIndex, offsetBy: 7)
-    let end = spelling.index(before: spelling.endIndex)
-    let failure = spelling[start..<end]
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    return failure.isEmpty ? nil : failure
+    if let member = type.as(MemberTypeSyntax.self) {
+        return member.name.text == "Never"
+            && member.genericArgumentClause == nil
+            && member.baseType.as(IdentifierTypeSyntax.self)?.name.text == "Swift"
+    }
+    return false
+}
+
+/// The `try ` that reads a typed result, or nothing when it cannot throw.
+private func typedResultTryPrefix(_ throwsClause: MockThrowsClause?) -> String {
+    throwsClause?.neverThrows == true ? "" : "try "
+}
+
+/// Requirement attributes the witness repeats, so that a call on the mock is
+/// diagnosed like the same call through the protocol: an unused
+/// `@discardableResult` value does not warn, `@preconcurrency` keeps the
+/// protocol's Sendable diagnostic severity, and `@_disfavoredOverload` keeps
+/// overloads that differ only in their result unambiguous. Attributes that
+/// only add call-site diagnostics, such as deprecation and `noasync`, are not
+/// repeated, so tests can still call the mock directly.
+private let mockRepeatedWitnessAttributes = [
+    "discardableResult",
+    "preconcurrency",
+    "_disfavoredOverload",
+]
+
+/// The repeated attributes of `function`, each followed by a space, in source
+/// order.
+private func mockWitnessAttributePrefix(
+    _ function: FunctionDeclSyntax,
+    returnsVoid: Bool
+) -> String {
+    var names: [String] = []
+    for element in function.attributes {
+        guard case .attribute(let attribute) = element,
+              attribute.arguments == nil else {
+            continue
+        }
+        let name = attribute.attributeName.trimmedDescription
+        // Swift warns about `@discardableResult` on a `Void` function; the
+        // requirement already reports it.
+        guard mockRepeatedWitnessAttributes.contains(name),
+              !(name == "discardableResult" && returnsVoid),
+              !names.contains(name) else {
+            continue
+        }
+        names.append(name)
+    }
+    return names.map { "@\($0) " }.joined()
 }
 
 func isVoidReturnType(_ typeText: String?) -> Bool {
@@ -999,6 +1081,12 @@ func isVoidReturnType(_ typeText: String?) -> Bool {
 /// type named `Error`, or a type named `Swift` that hides the standard
 /// library's module name, cannot capture this InnoDI-reserved alias.
 let mockErrorType = "_InnoDIMockError"
+
+/// The `Result` every generated mock spells for a throwing stub slot. A user
+/// type named `Result`, including one an imported module declares, or a type
+/// named `Swift`, cannot capture this InnoDI-reserved generic alias, and the
+/// slot keeps the standard `Result` type.
+let mockResultType = "_InnoDIMockResult"
 
 /// The stored stub type for a requirement of `type`: one optional level more
 /// than `type`, with `T!` stored as `T?`.

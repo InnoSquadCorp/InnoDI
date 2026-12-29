@@ -10,8 +10,13 @@ struct AppContainer {
     // MARK: - Initialization
     init(config: Config, logger: RequestLogger? = nil, request: Request? = nil, _innoDITrace: DITraceContext = .disabled) {
         final class _InnoDIDeferredCell<T> {
+            private let member: String
             private var value: T?
             private var resolver: (() -> T)?
+
+            init(member: String) {
+                self.member = member
+            }
 
             func storeValue(_ value: T) {
                 self.value = value
@@ -26,7 +31,7 @@ struct AppContainer {
                     if let resolver {
                         return resolver()
                     }
-                    return InnoDI._innoDITrap("InnoDI codegen invariant violated: deferred dependency resolved before initialization completed.")
+                    return InnoDI._innoDITrap("InnoDI: '\(member)' was resolved through a Lazy or Provider handle while its container was still initializing, before '\(member)' was available. Store the handle and call it only after the container's initializer returns, not in a factory or in code that a factory runs, such as the initializer of the value it constructs.")
                 }
                 return value
             }
@@ -37,7 +42,7 @@ struct AppContainer {
         )
         self._innoDITraceOwner_logger = _innoDITraceOwner
         self._innoDITraceOwner_request = _innoDITraceOwner
-        let _innoDILazyCell_request = _InnoDIDeferredCell<Request>()
+        let _innoDILazyCell_request = _InnoDIDeferredCell<Request>(member: "request")
         self._storage_config = config
         if let _innoDIOverride = logger {
             self._storage_logger = _innoDITraceOwner.overridden(

@@ -100,6 +100,11 @@ extension DIContainerDeclarationSupport {
                 ),
                 at: Syntax(attribute)
             )
+        case .multipleContainerMacros:
+            // `classifyDIContainerDeclaration` never returns this case; the
+            // macro reports stacked attributes, with fix-its, through
+            // `diagnoseMultipleContainerMacros`.
+            return
         }
     }
 }
@@ -126,6 +131,141 @@ func unsupportedDIContainerRecoveryAccessor() -> AccessorDeclSyntax {
     )
 }
 
+/// Every public container macro attribute, `@DIContainer` or
+/// `@DIContainerRole`, written directly on `attributes`, in source order.
+func containerMacroAttributes(
+    in attributes: AttributeListSyntax?
+) -> [AttributeSyntax] {
+    InnoDICore.diContainerMacroAttributes(in: attributes)
+}
+
+/// A declaration uses exactly one container macro. When it carries more,
+/// every role of every container attribute and every companion macro stays
+/// silent; only the second container attribute's member role reports
+/// `container.multiple-container-macros`.
+func hasMultipleContainerMacros(
+    _ declaration: some DeclGroupSyntax
+) -> Bool {
+    containerMacroAttributes(in: declaration.attributes).count > 1
+}
+
+/// Whether two attribute nodes denote the same source attribute. The
+/// compiler hands each attached-macro invocation its own detached copy of the
+/// attribute and the declaration, so node identity cannot be compared across
+/// them; source locations can.
+func hasSameAttributeSourceLocation(
+    _ lhs: AttributeSyntax,
+    _ rhs: AttributeSyntax,
+    in context: some MacroExpansionContext
+) -> Bool {
+    guard let lhsLocation = context.location(of: lhs),
+          let rhsLocation = context.location(of: rhs) else {
+        return Syntax(lhs).id == Syntax(rhs).id
+    }
+
+    return lhsLocation.file.trimmedDescription == rhsLocation.file.trimmedDescription
+        && lhsLocation.line.trimmedDescription == rhsLocation.line.trimmedDescription
+        && lhsLocation.column.trimmedDescription == rhsLocation.column.trimmedDescription
+}
+
+/// Emits `container.multiple-container-macros` from the member role of the
+/// second container attribute only, so a stacked pair reports once.
+func diagnoseMultipleContainerMacros(
+    expandedAttribute attribute: AttributeSyntax,
+    declaration: some DeclGroupSyntax,
+    in context: some MacroExpansionContext
+) {
+    let containerAttributes = containerMacroAttributes(in: declaration.attributes)
+    guard containerAttributes.count > 1,
+          hasSameAttributeSourceLocation(
+            attribute,
+            containerAttributes[1],
+            in: context
+          ) else {
+        return
+    }
+
+    let name = declaration.as(StructDeclSyntax.self)?.name.text
+        ?? declaration.as(ClassDeclSyntax.self)?.name.text
+        ?? declaration.as(ActorDeclSyntax.self)?.name.text
+        ?? declaration.as(EnumDeclSyntax.self)?.name.text
+        ?? "<unknown>"
+    var spellings: [String] = []
+    for attribute in containerAttributes {
+        let spelling = "@" + attribute.attributeName.trimmedDescription
+        if !spellings.contains(spelling) {
+            spellings.append(spelling)
+        }
+    }
+
+    context.emit(
+        SimpleDiagnostic.containerMultipleContainerMacros(
+            name: name,
+            attributes: spellings
+        ),
+        at: Syntax(containerAttributes[1]),
+        fixIts: multipleContainerMacrosFixIts(containerAttributes)
+    )
+}
+
+/// Offers a removal only when it cannot change the container's meaning: an
+/// attribute textually identical to an earlier one, or an argument-free
+/// `@DIContainer` next to another container attribute. Two attributes that
+/// both configure the container need a human choice, so they get no fix-it.
+private func multipleContainerMacrosFixIts(
+    _ attributes: [AttributeSyntax]
+) -> [FixIt] {
+    var kept: [AttributeSyntax] = []
+    var removed: [AttributeSyntax] = []
+    for attribute in attributes {
+        if kept.contains(where: {
+            $0.trimmedDescription == attribute.trimmedDescription
+        }) {
+            removed.append(attribute)
+        } else {
+            kept.append(attribute)
+        }
+    }
+    while kept.count > 1,
+          let bareIndex = kept.firstIndex(where: isArgumentFreeDIContainerAttribute) {
+        removed.append(kept.remove(at: bareIndex))
+    }
+    guard kept.count == 1, !removed.isEmpty else { return [] }
+
+    let changes: [FixIt.Change] = removed.map { attribute in
+        let removalEnd = attribute.lastToken(viewMode: .sourceAccurate)?
+            .nextToken(viewMode: .sourceAccurate)?
+            .positionAfterSkippingLeadingTrivia
+            ?? attribute.endPosition
+        return .replaceText(
+            range: attribute.positionAfterSkippingLeadingTrivia..<removalEnd,
+            with: "",
+            in: Syntax(attribute.root)
+        )
+    }
+    return [
+        FixIt(
+            message: SimpleFixIt(
+                "Keep only \(kept[0].trimmedDescription)",
+                code: .containerMultipleContainerMacros,
+                suffix: "remove"
+            ),
+            changes: changes
+        )
+    ]
+}
+
+private func isArgumentFreeDIContainerAttribute(_ attribute: AttributeSyntax) -> Bool {
+    guard InnoDICore.matchesInnoDIAttribute(
+        named: "DIContainer",
+        attributeName: attribute.attributeName
+    ) else {
+        return false
+    }
+    guard let arguments = attribute.arguments else { return true }
+    return arguments.as(LabeledExprListSyntax.self)?.isEmpty == true
+}
+
 func isEnclosedByUnsupportedDIContainer(
     _ declaration: some DeclSyntaxProtocol,
     in context: some MacroExpansionContext
@@ -137,10 +277,11 @@ func isEnclosedByUnsupportedDIContainer(
         return false
     }
 
-    return !classifyDIContainerDeclaration(
-        container,
-        lexicalContext: context.lexicalContext
-    ).isSupported
+    return hasMultipleContainerMacros(container)
+        || !classifyDIContainerDeclaration(
+            container,
+            lexicalContext: context.lexicalContext
+        ).isSupported
 }
 
 func isSupportedDIContainerDeclarationIfPresent(
@@ -151,10 +292,11 @@ func isSupportedDIContainerDeclarationIfPresent(
         return true
     }
 
-    return classifyDIContainerDeclaration(
-        declaration,
-        lexicalContext: context.lexicalContext
-    ).isSupported
+    return !hasMultipleContainerMacros(declaration)
+        && classifyDIContainerDeclaration(
+            declaration,
+            lexicalContext: context.lexicalContext
+        ).isSupported
 }
 
 enum DirectDIContainerMembership: Equatable {
@@ -499,6 +641,9 @@ func directDIContainerMembership(
         ) != nil else {
             return .none
         }
+        guard !hasMultipleContainerMacros(container) else {
+            return .unsupported
+        }
         return classifyDIContainerDeclaration(
             container,
             lexicalContext: []
@@ -514,6 +659,9 @@ func directDIContainerMembership(
             in: container.attributes
           ) != nil else {
         return .none
+    }
+    guard !hasMultipleContainerMacros(container) else {
+        return .unsupported
     }
     let outerLexicalContext = Array(context.lexicalContext.dropFirst())
     return classifyDIContainerDeclaration(

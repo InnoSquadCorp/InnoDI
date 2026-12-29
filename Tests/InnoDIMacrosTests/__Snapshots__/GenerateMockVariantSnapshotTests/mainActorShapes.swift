@@ -52,8 +52,8 @@ final class ScreenModelMock: ScreenModel {
     }
     private(set) var refreshCalls: [RefreshCall] = []
     private var __innodi_refreshIsStubbed = false
-    private var __innodi_refreshResultStorage: Result<[String], _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "refreshResult"))
-    var refreshResult: Result<[String], _InnoDIMockError> {
+    private var __innodi_refreshResultStorage: _InnoDIMockResult<[String], _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "refreshResult"))
+    var refreshResult: _InnoDIMockResult<[String], _InnoDIMockError> {
         get {
             __innodi_refreshResultStorage
         }

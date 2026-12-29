@@ -212,8 +212,11 @@ private func makeInitDecl(
     // so walk only the hard-transient portion reachable from those roots and
     // add its Lazy/Provider targets. Unrelated transient accessors keep their
     // allocation-free direct path.
+    // Name-keyed lookups keep the first member: duplicate managed names are
+    // rejected before codegen, and a trap would crash the compiler plugin.
     let transientMembersByNameForDeferredPlanning = Dictionary(
-        uniqueKeysWithValues: transientMembers.map { ($0.name, $0) }
+        transientMembers.map { ($0.name, $0) },
+        uniquingKeysWith: { first, _ in first }
     )
     var initTimeDeferredTargetNames = Set(
         sharedMembers.flatMap {
@@ -356,8 +359,11 @@ private func makeInitDecl(
     // Main-actor factories stay on their actor and keep unrestricted handles.
     var sendableOnDemandNames = mainActorEnabled ? Set<String>() : asyncResolvedTargetNames
     var pendingSendableNames = Array(sendableOnDemandNames)
-    let onDemandMembersByName = Dictionary(uniqueKeysWithValues: syncSharedMembers
-        .filter { $0.initialization == .onDemand }.map { ($0.name, $0) })
+    let onDemandMembersByName = Dictionary(
+        syncSharedMembers
+            .filter { $0.initialization == .onDemand }.map { ($0.name, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
     while let name = pendingSendableNames.popLast() {
         guard let member = onDemandMembersByName[name] else { continue }
         for dependency in member.explicitDependencies {
@@ -592,6 +598,7 @@ private func makeInitDecl(
                     item: .decl(
                         makeDeferredCellDecl(
                             cellName: "_innoDISubBuildCell_\(member.name)",
+                            memberName: member.name,
                             type: member.type
                         )
                     )
@@ -614,7 +621,8 @@ private func makeInitDecl(
     let transientDeferredTargetMembers = transientMembers.filter { deferredTargetNameSet.contains($0.name) }
     if !transientDeferredTargetMembers.isEmpty || hasTransientSubContainer {
         let transientMembersByName = Dictionary(
-            uniqueKeysWithValues: transientMembers.map { ($0.name, $0) }
+            transientMembers.map { ($0.name, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         var detachedRequiredStableNames = Set<String>()
         var pendingDetachedNames = transientDeferredTargetMembers.map(\.name)

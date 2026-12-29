@@ -25,8 +25,8 @@ enum Networking {
         }
         private(set) var sendCalls: [SendCall] = []
         private var __innodi_sendIsStubbed = false
-        private var __innodi_sendResultStorage: Result<Int, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "sendResult"))
-        var sendResult: Result<Int, _InnoDIMockError> {
+        private var __innodi_sendResultStorage: _InnoDIMockResult<Int, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "sendResult"))
+        var sendResult: _InnoDIMockResult<Int, _InnoDIMockError> {
             get {
                 __innodi_sendResultStorage
             }
@@ -145,9 +145,9 @@ enum Networking {
                 __innodi_sendCallsBox.snapshot()
             }
         }
-        private let __innodi_sendResultBox = InnoDITesting.DIConcurrentValueBox<Result<Int, _InnoDIMockError>>(.failure(_InnoDIMockNotStubbed(selector: "sendResult")))
+        private let __innodi_sendResultBox = InnoDITesting.DIConcurrentValueBox<_InnoDIMockResult<Int, _InnoDIMockError>>(.failure(_InnoDIMockNotStubbed(selector: "sendResult")))
         private let __innodi_sendStubbedBox = InnoDITesting.DIConcurrentValueBox(false)
-        var sendResult: Result<Int, _InnoDIMockError> {
+        var sendResult: _InnoDIMockResult<Int, _InnoDIMockError> {
             get {
                 __innodiMockState.withCriticalRegion { _ in
                     __innodi_sendResultBox.snapshot()

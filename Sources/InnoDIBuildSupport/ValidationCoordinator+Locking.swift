@@ -72,6 +72,20 @@ internal func acquireLock(at url: URL) throws -> Int32? {
         throw POSIXLockError(code: errno, path: path)
     }
 
+    return try completeLockAcquisition(descriptor: descriptor, path: path)
+}
+
+/// The second half of `acquireLock(at:)`, on the descriptor its
+/// `open(O_CREAT | O_EXCL)` returned: takes the advisory exclusive lock and
+/// confirms the path still names the file. Closes the descriptor and returns
+/// `nil` on contention.
+///
+/// A file stays at its path between those two steps unless another run
+/// judged it stale (no metadata, older than the stale age), took it over and
+/// released it, or a prune moved its directory away. The flock then succeeds
+/// on a file no longer at the path, so the identity check keeps a second
+/// holder out.
+internal func completeLockAcquisition(descriptor: Int32, path: String) throws -> Int32? {
     // Layer 2: advisory exclusive lock. Non-blocking so we can fold
     // contention into the same `nil` retry path the O_EXCL branch
     // uses — the caller's poll loop is the right place to retry.
@@ -85,7 +99,25 @@ internal func acquireLock(at url: URL) throws -> Int32? {
         throw POSIXLockError(code: flockErrno, path: path)
     }
 
+    guard lockFile(at: path, isOpenAs: descriptor) else {
+        close(descriptor)
+        return nil
+    }
     return descriptor
+}
+
+/// Whether `path` names the file `descriptor` has open.
+private func lockFile(at path: String, isOpenAs descriptor: Int32) -> Bool {
+    var descriptorInfo = stat()
+    var pathInfo = stat()
+    guard fstat(descriptor, &descriptorInfo) == 0 else {
+        return false
+    }
+    return path.withCString { cPath in
+        stat(cPath, &pathInfo) == 0
+            && descriptorInfo.st_dev == pathInfo.st_dev
+            && descriptorInfo.st_ino == pathInfo.st_ino
+    }
 }
 
 internal func persistLockMetadata(
@@ -118,55 +150,11 @@ package func loadLockMetadata(at url: URL) -> ValidationCoordinatorLockMetadata?
 }
 
 internal func releaseLock(descriptor: Int32, at url: URL) {
-    let path = url.path(percentEncoded: false)
-    var shouldRemove = false
-    var descriptorInfo = stat()
-
-    if fstat(descriptor, &descriptorInfo) == 0 {
-        var pathInfo = stat()
-        shouldRemove = path.withCString { cPath in
-            stat(cPath, &pathInfo) == 0
-                && descriptorInfo.st_dev == pathInfo.st_dev
-                && descriptorInfo.st_ino == pathInfo.st_ino
-        }
-    }
-
-    if shouldRemove {
+    if lockFile(at: url.path(percentEncoded: false), isOpenAs: descriptor) {
         try? FileManager.default.removeItem(at: url)
     }
 
     close(descriptor)
-}
-
-/// Reports whether the shared-run directory at `directoryURL` currently has a
-/// live coordinator holding its `lock` file.
-///
-/// The probe opens the existing lock file (never creating one) and attempts a
-/// non-blocking shared `flock`. A holder that acquired the lock via
-/// `acquireLock(at:)` keeps `LOCK_EX` on the descriptor for the entire
-/// validation run, so the shared probe fails with `EWOULDBLOCK` exactly while
-/// the run is live. A crashed holder's `flock` is released by the kernel, so
-/// its leftover lock file probes as unheld and the directory stays prunable.
-///
-/// Unexpected probe failures are treated as "held": wrongly skipping a prune
-/// only leaves a directory for a later pass, while wrongly pruning a live
-/// holder deletes artifacts mid-write.
-internal func isSharedRunLockCurrentlyHeld(inDirectory directoryURL: URL) -> Bool {
-    let lockPath = directoryURL
-        .appendingPathComponent("lock")
-        .path(percentEncoded: false)
-    let descriptor = open(lockPath, O_RDWR)
-    if descriptor < 0 {
-        return errno != ENOENT
-    }
-    defer { close(descriptor) }
-
-    if flock(descriptor, LOCK_SH | LOCK_NB) != 0 {
-        return true
-    }
-
-    flock(descriptor, LOCK_UN)
-    return false
 }
 
 internal func recoverStaleLockIfNeeded(
@@ -181,16 +169,62 @@ internal func recoverStaleLockIfNeeded(
         return false
     }
 
+    // One recoverer at a time: the token `<lock>.recovering`, taken like
+    // the lock itself, or taken over from a recoverer that died holding it.
     let recoveryTokenURL = url.appendingPathExtension("recovering")
-    guard let recoveryDescriptor = try acquireLock(at: recoveryTokenURL) else {
+    let acquiredRecoveryDescriptor: Int32?
+    do {
+        acquiredRecoveryDescriptor = try acquireLock(at: recoveryTokenURL)
+            ?? takeOverAbandonedRecoveryToken(
+                at: recoveryTokenURL,
+                staleLockAgeSeconds: staleLockAgeSeconds,
+                runtime: runtime
+            )
+    } catch let error as POSIXLockError where error.code == ENOENT {
+        // Another run pruned the shared-run directory after the existence
+        // check: there is no lock left to recover.
+        return false
+    }
+    guard let recoveryDescriptor = acquiredRecoveryDescriptor else {
         return false
     }
     defer { releaseLock(descriptor: recoveryDescriptor, at: recoveryTokenURL) }
+    // Name this recoverer in the token, as a holder names itself in the
+    // lock: if this process dies before it releases the token, the next run
+    // sees a dead owner and takes the token over at once. Without the
+    // metadata the token only becomes stale with age, which is still safe.
+    try? persistLockMetadata(
+        ValidationCoordinatorLockMetadata(
+            pid: runtime.currentProcessID(),
+            createdAt: runtime.currentDate().timeIntervalSince1970,
+            bootID: runtime.currentBootID()
+        ),
+        descriptor: recoveryDescriptor,
+        path: recoveryTokenURL.path(percentEncoded: false)
+    )
 
-    guard fileManager.fileExists(atPath: path) else {
+    guard fileManager.fileExists(atPath: path),
+          lockIsStale(
+              at: url,
+              staleLockAgeSeconds: staleLockAgeSeconds,
+              runtime: runtime
+          ) else {
         return false
     }
 
+    await runtime.beforeStaleLockRemoval(url)
+    try? fileManager.removeItem(at: url)
+    return fileManager.fileExists(atPath: path) == false
+}
+
+/// Whether the holder of the lock file at `url` is gone: its metadata names
+/// an earlier boot or a dead PID, or, without readable metadata, the file is
+/// at least `staleLockAgeSeconds` old. A known live PID is never stale.
+private func lockIsStale(
+    at url: URL,
+    staleLockAgeSeconds: TimeInterval,
+    runtime: ValidationCoordinatorRuntime
+) -> Bool {
     if let metadata = loadLockMetadata(at: url) {
         // Boot-ID check wins over PID check whenever both sides have one:
         // a mismatching bootID means the holder belonged to an earlier
@@ -201,29 +235,53 @@ internal func recoverStaleLockIfNeeded(
            let currentBootID = runtime.currentBootID(),
            lockedBootID != currentBootID
         {
-            await runtime.beforeStaleLockRemoval(url)
-            try? fileManager.removeItem(at: url)
-            return fileManager.fileExists(atPath: path) == false
+            return true
         }
-
-        guard runtime.processExists(metadata.pid) == false else {
-            return false
-        }
-        await runtime.beforeStaleLockRemoval(url)
-        try? fileManager.removeItem(at: url)
-        return fileManager.fileExists(atPath: path) == false
+        return runtime.processExists(metadata.pid) == false
     }
 
-    guard
-        let ageSeconds = lockFileAgeSeconds(at: path, now: runtime.currentDate()),
-        ageSeconds >= staleLockAgeSeconds
-    else {
+    guard let ageSeconds = lockFileAgeSeconds(
+        at: url.path(percentEncoded: false),
+        now: runtime.currentDate()
+    ) else {
         return false
     }
+    return ageSeconds >= staleLockAgeSeconds
+}
 
-    await runtime.beforeStaleLockRemoval(url)
-    try? fileManager.removeItem(at: url)
-    return fileManager.fileExists(atPath: path) == false
+/// A recoverer that dies before it releases its token leaves the file
+/// behind, and nothing else removes it. Takes such a token over when its
+/// owner is gone by the lock's own rule (`lockIsStale`).
+///
+/// A live recoverer holds the token's flock from creation to release, so
+/// the flock taken here excludes it, and every other run trying to take the
+/// token over, for as long as this run holds it. The path must still name
+/// the file that was locked: a token released and created again meanwhile
+/// belongs to its new creator. A creator still between `open` and `flock`
+/// leaves a young file without metadata, which is not stale; if it stalls
+/// there past the stale age, its own `flock` fails while this run holds the
+/// token, and its identity check fails once this run has released it.
+private func takeOverAbandonedRecoveryToken(
+    at url: URL,
+    staleLockAgeSeconds: TimeInterval,
+    runtime: ValidationCoordinatorRuntime
+) -> Int32? {
+    let path = url.path(percentEncoded: false)
+    let descriptor = open(path, O_RDWR)
+    guard descriptor >= 0 else {
+        return nil
+    }
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0,
+          lockFile(at: path, isOpenAs: descriptor),
+          lockIsStale(
+              at: url,
+              staleLockAgeSeconds: staleLockAgeSeconds,
+              runtime: runtime
+          ) else {
+        close(descriptor)
+        return nil
+    }
+    return descriptor
 }
 
 internal func lockFileAgeSeconds(at path: String, now: Date) -> TimeInterval? {

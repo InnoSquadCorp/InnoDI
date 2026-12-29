@@ -166,8 +166,8 @@ final class SpellingsMock: Spellings {
     }
     private(set) var lookupCalls: [LookupCall] = []
     private var __innodi_lookupIsStubbed = false
-    private var __innodi_lookupResultStorage: Result<String?, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "lookupResult"))
-    var lookupResult: Result<String?, _InnoDIMockError> {
+    private var __innodi_lookupResultStorage: _InnoDIMockResult<String?, _InnoDIMockError> = .failure(_InnoDIMockNotStubbed(selector: "lookupResult"))
+    var lookupResult: _InnoDIMockResult<String?, _InnoDIMockError> {
         get {
             __innodi_lookupResultStorage
         }

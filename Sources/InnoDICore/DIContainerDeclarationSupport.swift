@@ -9,6 +9,11 @@ package enum DIContainerDeclarationSupport: Equatable, Sendable {
     case generic(name: String, contextName: String?)
     case unverifiableEnclosingContext(name: String, extendedType: String)
     case localDeclaration(name: String, context: String)
+    /// More than one container macro on one declaration. Only the full-source
+    /// collector reports it; `classifyDIContainerDeclaration` never returns
+    /// it, because the attached macro reports it with fix-its of its own.
+    /// `attributes` holds each distinct spelling, such as `@DIContainer`.
+    case multipleContainerMacros(name: String, attributes: [String])
 
     package var isSupported: Bool {
         self == .supported
@@ -28,6 +33,8 @@ package enum DIContainerDeclarationSupport: Equatable, Sendable {
             return "container.unverifiable-enclosing-context"
         case .localDeclaration:
             return "container.local-declaration-unsupported"
+        case .multipleContainerMacros:
+            return "container.multiple-container-macros"
         }
     }
 
@@ -51,6 +58,11 @@ package enum DIContainerDeclarationSupport: Equatable, Sendable {
             return "@DIContainer cannot prove that '\(name)' has a non-generic context because it is declared inside extension '\(extendedType)'. Move the container to file scope or a non-generic nominal declaration."
         case let .localDeclaration(name, _):
             return "@DIContainer supports only file-scope structs or structs nested in non-generic nominal declarations in InnoDI 6.0; '\(name)' is declared in an executable code scope. Move the container to file scope or a non-generic nominal declaration."
+        case let .multipleContainerMacros(name, attributes):
+            let declared = attributes.count == 1
+                ? "declares \(attributes[0]) more than once"
+                : "declares more than one container macro (\(attributes.joined(separator: " and ")))"
+            return "'\(name)' \(declared). A container uses exactly one container macro: keep @DIContainer for an ordinary container, or @DIContainerRole(role: ...) for a component, a root, or main-actor isolation, and move every argument onto that attribute."
         }
     }
 
@@ -68,7 +80,30 @@ package enum DIContainerDeclarationSupport: Equatable, Sendable {
             return "Move the container to file scope or nest it directly in a non-generic nominal declaration."
         case .localDeclaration:
             return "Move the container out of executable code and declare it at file scope or directly inside a non-generic nominal declaration."
+        case .multipleContainerMacros:
+            return "Keep one container macro: @DIContainer for an ordinary container, or @DIContainerRole(role: ...) for a component, a root, or main-actor isolation."
         }
+    }
+}
+
+/// Every container macro attribute, `@DIContainer` or `@DIContainerRole`,
+/// written directly on `attributes`, in source order.
+package func diContainerMacroAttributes(
+    in attributes: AttributeListSyntax?
+) -> [AttributeSyntax] {
+    guard let attributes else { return [] }
+    return attributes.compactMap { element in
+        guard let attribute = element.as(AttributeSyntax.self),
+              matchesInnoDIAttribute(
+                named: "DIContainer",
+                attributeName: attribute.attributeName
+              ) || matchesInnoDIAttribute(
+                named: "DIContainerRole",
+                attributeName: attribute.attributeName
+              ) else {
+            return nil
+        }
+        return attribute
     }
 }
 
@@ -186,6 +221,33 @@ package final class DIContainerDeclarationSupportCollector: SyntaxVisitor {
             return .visitChildren
         }
 
+        // Match the attached macro: a stacked declaration reports only this
+        // error, at its second container attribute, so a graph or build run
+        // without a compiler never analyzes it as one container.
+        let containerAttributes = diContainerMacroAttributes(
+            in: declaration.attributes
+        )
+        if containerAttributes.count > 1 {
+            var spellings: [String] = []
+            for containerAttribute in containerAttributes {
+                let spelling = "@" + containerAttribute.attributeName.trimmedDescription
+                if !spellings.contains(spelling) {
+                    spellings.append(spelling)
+                }
+            }
+            issues.append(
+                DIContainerDeclarationSupportIssue(
+                    support: .multipleContainerMacros(
+                        name: stackedDeclarationName(declaration),
+                        attributes: spellings
+                    ),
+                    attributePosition: containerAttributes[1]
+                        .positionAfterSkippingLeadingTrivia
+                )
+            )
+            return .visitChildren
+        }
+
         let support = classifyDIContainerDeclaration(declaration)
         if !support.isSupported {
             issues.append(
@@ -197,6 +259,15 @@ package final class DIContainerDeclarationSupportCollector: SyntaxVisitor {
         }
         return .visitChildren
     }
+}
+
+/// The name the attached macro uses in `container.multiple-container-macros`.
+private func stackedDeclarationName(_ declaration: some DeclGroupSyntax) -> String {
+    declaration.as(StructDeclSyntax.self)?.name.text
+        ?? declaration.as(ClassDeclSyntax.self)?.name.text
+        ?? declaration.as(ActorDeclSyntax.self)?.name.text
+        ?? declaration.as(EnumDeclSyntax.self)?.name.text
+        ?? "<unknown>"
 }
 
 private enum EnclosingDeclarationContext {

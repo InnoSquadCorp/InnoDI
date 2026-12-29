@@ -125,27 +125,108 @@ internal func persistSummaryReport(_ content: String, to url: URL) throws {
     try content.write(to: url, atomically: true, encoding: .utf8)
 }
 
-internal func pruneSharedRunDirectories(keepingDirectoryName directoryName: String, in stateDirectoryURL: URL) throws {
+/// Prefix of a shared-run directory that a prune has moved out of place and
+/// not yet deleted. The leading dot keeps it out of every listing that
+/// looks for shared-run directories; a later prune deletes a leftover.
+let prunedSharedRunDirectoryPrefix = ".innodi-pruned-"
+
+/// Removes the shared-run directories of other signatures.
+///
+/// A directory is pruned only by a process that holds its `lock` the way a
+/// validation run does (`acquireLock(at:)`, after the same stale-lock
+/// recovery a waiting run performs), and it is moved out of place by one
+/// atomic rename before it is deleted. A run that holds the lock, is
+/// creating it, or is recovering a dead holder's lock therefore keeps its
+/// directory, and a run whose directory was moved away finds no directory
+/// rather than a lock that no longer protects anything: it recreates the
+/// directory and validates (see `ValidationLockedRunExecutor`).
+internal func pruneSharedRunDirectories(
+    keepingDirectoryName directoryName: String,
+    in stateDirectoryURL: URL,
+    staleLockAgeSeconds: TimeInterval,
+    runtime: ValidationCoordinatorRuntime
+) async throws {
     let fileManager = FileManager.default
     let entries = try fileManager.contentsOfDirectory(
         at: stateDirectoryURL,
         includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
+        options: []
     )
 
     for entry in entries {
-        let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
-        guard values?.isDirectory == true,
-              entry.lastPathComponent != directoryName,
-              isPrunableSharedRunDirectoryName(entry.lastPathComponent),
-              !isSharedRunLockCurrentlyHeld(inDirectory: entry) else {
+        let name = entry.lastPathComponent
+        if name.hasPrefix(prunedSharedRunDirectoryPrefix) {
+            // Left behind by a prune that stopped between the rename and
+            // the removal. Nothing addresses a moved directory any more.
+            try? fileManager.removeItem(at: entry)
             continue
         }
-        // A holder acquiring the lock between the probe and this removal
-        // remains possible without a global lock; the outcome stays
-        // fail-closed (spurious revalidation), never stale data.
-        try? fileManager.removeItem(at: entry)
+        let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
+        guard values?.isDirectory == true,
+              name != directoryName,
+              isPrunableSharedRunDirectoryName(name) else {
+            continue
+        }
+        await pruneSharedRunDirectoryIfUnused(
+            entry,
+            stateDirectoryURL: stateDirectoryURL,
+            staleLockAgeSeconds: staleLockAgeSeconds,
+            runtime: runtime
+        )
     }
+}
+
+private func pruneSharedRunDirectoryIfUnused(
+    _ directoryURL: URL,
+    stateDirectoryURL: URL,
+    staleLockAgeSeconds: TimeInterval,
+    runtime: ValidationCoordinatorRuntime
+) async {
+    let fileManager = FileManager.default
+    let lockURL = directoryURL.appendingPathComponent("lock")
+    // `nil` covers both contention and a directory that another prune
+    // already moved away (`ENOENT`); neither leaves anything to do here.
+    var acquired = try? acquireLock(at: lockURL)
+    if acquired == nil {
+        // A live holder, a run creating its lock, or a run recovering a dead
+        // holder keeps the directory. Only a lock that recovery itself would
+        // remove is taken over.
+        guard (try? await recoverStaleLockIfNeeded(
+            at: lockURL,
+            staleLockAgeSeconds: staleLockAgeSeconds,
+            runtime: runtime
+        )) == true else {
+            return
+        }
+        acquired = try? acquireLock(at: lockURL)
+    }
+    guard let descriptor = acquired else {
+        return
+    }
+    // Metadata lets a run recover this lock at once if the prune stops
+    // before the rename.
+    try? persistLockMetadata(
+        ValidationCoordinatorLockMetadata(
+            pid: runtime.currentProcessID(),
+            createdAt: runtime.currentDate().timeIntervalSince1970,
+            bootID: runtime.currentBootID()
+        ),
+        descriptor: descriptor,
+        path: lockURL.path(percentEncoded: false)
+    )
+    let prunedURL = stateDirectoryURL.appendingPathComponent(
+        prunedSharedRunDirectoryPrefix + UUID().uuidString,
+        isDirectory: true
+    )
+    do {
+        try fileManager.moveItem(at: directoryURL, to: prunedURL)
+    } catch {
+        releaseLock(descriptor: descriptor, at: lockURL)
+        return
+    }
+    // The lock file moved with the directory; nothing is left to unlink.
+    close(descriptor)
+    try? fileManager.removeItem(at: prunedURL)
 }
 
 private func isPrunableSharedRunDirectoryName(_ name: String) -> Bool {

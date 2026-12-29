@@ -56,7 +56,7 @@ do {
 
     Foundation.exit(outcome.result.exitCode)
 } catch {
-    fputs("Error: \(error)\n", stderr)
+    fputs("Error: \(validationCoordinatorFailureDescription(error))\n", stderr)
     Foundation.exit(CoordinatorExitCode.failure)
 }
 

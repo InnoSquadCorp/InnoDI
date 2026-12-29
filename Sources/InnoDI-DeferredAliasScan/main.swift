@@ -152,8 +152,8 @@ func renderMarkdown(report: DeferredAliasReport) -> String {
 do {
     let arguments = try parseArguments()
     let snapshot = try loadWorkspaceSourceSnapshot(rootPath: arguments.rootPath)
-    for link in snapshot.externalSourceLinks {
-        FileHandle.standardError.write(Data("\(link.warningMessage)\n".utf8))
+    for warning in snapshot.skippedSourceLinkWarnings {
+        FileHandle.standardError.write(Data("\(warning)\n".utf8))
     }
     let findings = scanDeferredWrapperAliases(in: snapshot)
 

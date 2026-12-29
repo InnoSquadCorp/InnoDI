@@ -19,6 +19,18 @@ public struct DIContainerMacro: MemberMacro {
         providingMembersOf decl: some DeclGroupSyntax,
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
+        // Each stacked container attribute expands every role over the same
+        // declaration. Generate nothing from any of them; the second one
+        // reports the single terminal diagnostic.
+        if hasMultipleContainerMacros(decl) {
+            diagnoseMultipleContainerMacros(
+                expandedAttribute: attribute,
+                declaration: decl,
+                in: context
+            )
+            return []
+        }
+
         let declarationSupport = classifyDIContainerDeclaration(
             decl,
             lexicalContext: context.lexicalContext
@@ -121,6 +133,7 @@ extension DIContainerMacro: MemberAttributeMacro {
         in context: some MacroExpansionContext
     ) throws -> [AttributeSyntax] {
         guard let options = parseDIContainerAttribute(declaration.attributes),
+              !hasMultipleContainerMacros(declaration),
               classifyDIContainerDeclaration(
                 declaration,
                 lexicalContext: context.lexicalContext

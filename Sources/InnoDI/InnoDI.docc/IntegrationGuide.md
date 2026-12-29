@@ -57,10 +57,60 @@ native Xcode project or a Tuist-generated project. For Tuist workspaces, it
 discovers the workspace root and builds one production-source snapshot so
 cross-project container references remain visible to source-level validation.
 
+In a native Xcode project, and in a Tuist project without both
+`Workspace.swift` and `Tuist.swift`, each target's validation sees only that
+target's own sources. The Xcode plugin API reports no target dependencies: on
+Xcode 27.2, `XcodeTarget.dependencies` is empty for an explicit Target
+Dependencies entry, for a framework that is only linked, and for a Swift
+package product, whether the build names the project or a workspace. A
+container that the target names from another target or package therefore
+resolves to nothing. A `@SubContainer` or `@SubContainerFactory` child, a
+`Lazy` or `Provider` argument that names a `…Container`, or a factory call that
+constructs a container of its property's type fails the build with
+`graph.unresolved-container-reference`; a root that mounts another target's
+component fails with `hierarchy.unresolved-child-reference`. References inside
+the target are unaffected. Other checks that read another target's
+declarations see none either: the generated-qualifier shadow check leaves a
+shadow declared in another target to the compiler, and a generated site in a
+class whose superclass another target declares fails closed with
+`generated-qualifier.inheritance-unverifiable`. Choose one remedy:
+
+- Declare both containers in Swift package targets, the mounting one in a
+  target whose manifest depends on the other. The package's gate reads that
+  dependency, also when Xcode builds the package, and the app target uses the
+  mounting container.
+- In a Tuist project, add `Workspace.swift` beside `Tuist.swift`. The Tuist
+  fallback described next validates the whole workspace as one snapshot.
+- Write `@DIContainer(validateDAG: false)` on the mounting container. That
+  removes its references, the failing one included, from DAG validation in the
+  plugin and in `InnoDI-DependencyGraph`, so only the compiler checks the child
+  type; see <doc:DAGValidation>. Hierarchy validation still checks a root and
+  every container a root mounts, so this remedy does not help a container in a
+  root's hierarchy.
+
 The Xcode plugin API does not expose Tuist's complete cross-project target
 dependency topology. The Tuist fallback therefore validates the full source DAG
 and declaration contracts, but module-edge hierarchy rules that depend on the
-exact target graph still require a topology-aware SwiftPM or CI check. Xcode
+exact target graph still require a topology-aware SwiftPM or CI check. The
+snapshot also lists every `Project.swift` in the workspace. The coordinator
+reads them to learn which Tuist module declares each source and does not
+validate them as sources; editing one invalidates the cached result. Two
+containers with the same name in different Tuist modules, such as an internal
+`SessionContainer` in each of two features, are therefore both accepted, and
+each module's references reach its own. A reference from another module
+follows that file's imports, or a module qualifier such as
+`FeatureA.SessionContainer`. A source gets a module only when exactly one
+target lists it in a `sources:` argument written as string literals. A target
+built by a helper function, a glob with `excluding:`, or a target without
+`sources:` assigns nothing, and same-named containers in sources without a
+module still fail the build with `graph.duplicate-semantic-identity`; give
+those containers distinct names. Hierarchy validation uses the same modules.
+Among same-named children, a `@SubContainer` reaches its parent's own module
+first, then a module the parent's file imports, and a module qualifier selects
+that module's container. A component is reported as
+`hierarchy.orphan-component` only when a root in its own module, or in a
+module that reaches it through `import` declarations, could mount it; a
+component or root without a module is still checked against every root. Xcode
 commands declare one comment-only output per configuration, effective platform
 and SDK platform inside the plugin work directory:
 `_InnoDIDAGValidation.generated.swift` for a Swift target and

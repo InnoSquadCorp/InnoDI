@@ -27,14 +27,25 @@ public enum MigrationCLI {
 
     @discardableResult
     public static func run(arguments: [String]) -> Int32 {
+        run(arguments: arguments, beforeWritingChange: nil)
+    }
+
+    /// `beforeWritingChange` and `standardError` let tests fail a write in
+    /// the middle of `--write` and read what the command reports.
+    @discardableResult
+    static func run(
+        arguments: [String],
+        beforeWritingChange: ((MigrationFileChange, Int) throws -> Void)?,
+        standardError: (String) -> Void = { fputs($0, stderr) }
+    ) -> Int32 {
         let options: MigrationOptions
         switch parseMigrationArguments(arguments) {
         case .helpRequested:
             print(usage)
             return 0
         case .failure(let error):
-            fputs("Error: \(error.description)\n", stderr)
-            fputs("\(usage)\n", stderr)
+            standardError("Error: \(error.description)\n")
+            standardError("\(usage)\n")
             return 64
         case .options(let parsed):
             options = parsed
@@ -46,7 +57,8 @@ public enum MigrationCLI {
                 swiftUIImportAccess: options.swiftUIImportAccess
             ).run(
                 root: URL(fileURLWithPath: options.rootPath, isDirectory: true),
-                mode: options.mode
+                mode: options.mode,
+                beforeWritingChange: beforeWritingChange
             )
 
             if options.mode == .report {
@@ -56,7 +68,7 @@ public enum MigrationCLI {
             }
 
             for diagnostic in plan.diagnostics {
-                fputs("\(diagnostic.rendered)\n", stderr)
+                standardError("\(diagnostic.rendered)\n")
             }
             guard plan.diagnostics.isEmpty else { return 2 }
 
@@ -84,7 +96,7 @@ public enum MigrationCLI {
                 preconditionFailure("Report mode returns before text rendering.")
             }
         } catch {
-            fputs("Error: \(error)\n", stderr)
+            standardError("Error: \(error)\n")
             return 2
         }
     }

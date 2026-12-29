@@ -556,6 +556,8 @@ private func inheritedTypeBaseName(_ type: TypeSyntax) -> String? {
     return trimmed.trimmedDescription.split(separator: ".").last.map(String.init)
 }
 
+/// A one-line name for a member the macro rejects as a whole. A `#if` block
+/// is named by its first requirement and its condition, not by its source.
 private func unsupportedMemberName(_ decl: DeclSyntax) -> String {
     if let associatedType = decl.as(AssociatedTypeDeclSyntax.self) {
         return associatedType.name.text
@@ -563,5 +565,37 @@ private func unsupportedMemberName(_ decl: DeclSyntax) -> String {
     if let subscriptDecl = decl.as(SubscriptDeclSyntax.self) {
         return subscriptDecl.subscriptKeyword.text
     }
-    return decl.trimmedDescription
+    if let ifConfig = decl.as(IfConfigDeclSyntax.self) {
+        let condition = ifConfig.clauses.first?.condition.map {
+            "#if \(mockSingleLineSpelling($0))"
+        } ?? "#if"
+        guard let requirement = firstRequirementName(in: ifConfig) else {
+            return condition
+        }
+        return "\(requirement) (inside \(condition))"
+    }
+    return mockSingleLineSpelling(decl)
+}
+
+/// The name of the first requirement in any clause of `ifConfig`, including
+/// a nested `#if`.
+private func firstRequirementName(in ifConfig: IfConfigDeclSyntax) -> String? {
+    for clause in ifConfig.clauses {
+        guard case .decls(let members) = clause.elements else { continue }
+        for member in members {
+            if let nested = member.decl.as(IfConfigDeclSyntax.self) {
+                if let name = firstRequirementName(in: nested) { return name }
+                continue
+            }
+            if let function = member.decl.as(FunctionDeclSyntax.self) {
+                return function.name.text
+            }
+            if let variable = member.decl.as(VariableDeclSyntax.self),
+               let pattern = variable.bindings.first?.pattern {
+                return mockSingleLineSpelling(pattern)
+            }
+            return unsupportedMemberName(member.decl)
+        }
+    }
+    return nil
 }

@@ -891,7 +891,7 @@ public protocol DIHierarchyRootMarker {}
 public macro GenerateMock() = #externalMacro(module: "InnoDIMacros", type: "GenerateMockMacro")
 
 /// The untyped error existential that `@GenerateMock` spells in generated
-/// mocks, for example in `Result<T, _InnoDIMockError>` stub slots.
+/// mocks, for example in `_InnoDIMockResult<T, _InnoDIMockError>` stub slots.
 ///
 /// It is the standard library's `Error` protocol. The reserved name keeps a
 /// generated mock correct next to a user type named `Error`, or a type named
@@ -900,3 +900,17 @@ public macro GenerateMock() = #externalMacro(module: "InnoDIMacros", type: "Gene
 /// > Important: This is an InnoDI implementation detail. Write `Error` in
 /// > application and test code.
 public typealias _InnoDIMockError = Error
+
+/// The result type that `@GenerateMock` spells in generated throwing stub
+/// slots, such as `fetchResult`.
+///
+/// It is the standard library's `Result`, so a slot spelled
+/// `_InnoDIMockResult<String, _InnoDIMockError>` has the type
+/// `Result<String, any Error>`. The reserved name keeps a generated mock
+/// correct next to a user type named `Result`, including one that an imported
+/// module declares, or a type named `Swift` that hides the standard library's
+/// module name.
+///
+/// > Important: This is an InnoDI implementation detail. Write `Result` in
+/// > application and test code.
+public typealias _InnoDIMockResult<Success, Failure: Error> = Result<Success, Failure>

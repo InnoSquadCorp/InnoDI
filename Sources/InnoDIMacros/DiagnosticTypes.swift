@@ -118,6 +118,7 @@ enum InnoDIDiagnosticCode: String, CaseIterable {
     case containerInitializationOrderTokenRequired = "container.initialization-order-token-required"
     case containerBoolLiteralRequired = "container.bool-literal-required"
     case containerCustomInitUnsupported = "container.custom-init-unsupported"
+    case containerMultipleContainerMacros = "container.multiple-container-macros"
     case containerUnmanagedStoredProperty = "container.unmanaged-stored-property"
     case containerOverridesNameConflict = "container.overrides-name-conflict"
     case containerOwnedNameConflict = "container.owned-name-conflict"
@@ -208,6 +209,7 @@ enum InnoDIDiagnosticCode: String, CaseIterable {
                 .containerGenericUnsupported,
                 .containerUnverifiableEnclosingContext, .containerLocalDeclarationUnsupported,
                 .containerUnmanagedStoredProperty,
+                .containerMultipleContainerMacros,
                 .swiftUIEnvironmentBridgeExtensionContextUnsupported,
                 .swiftUIEnvironmentBridgeUnsupportedDeclarationKind,
                 .swiftUIEnvironmentBridgePrivateNestedTarget,

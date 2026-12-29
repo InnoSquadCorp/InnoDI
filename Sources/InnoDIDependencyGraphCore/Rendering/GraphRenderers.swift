@@ -149,9 +149,12 @@ package func renderDOT(nodes: [DependencyGraphNode], edges: [DependencyGraphEdge
 
 package func renderASCII(nodes: [DependencyGraphNode], edges: [DependencyGraphEdge]) -> String {
     let duplicateDisplayNames = duplicateDisplayNameSet(nodes: nodes)
-    let labelsByID = Dictionary(uniqueKeysWithValues: nodes.map {
-        ($0.id, displayLabel(for: $0, duplicateDisplayNames: duplicateDisplayNames))
-    })
+    let labelsByID = Dictionary(
+        nodes.map {
+            ($0.id, displayLabel(for: $0, duplicateDisplayNames: duplicateDisplayNames))
+        },
+        uniquingKeysWith: { first, _ in first }
+    )
 
     let maxNameLength = labelsByID.values.map(\.count).max() ?? 10
 

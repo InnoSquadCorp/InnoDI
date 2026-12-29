@@ -78,7 +78,9 @@ package func runDependencyGraphCLI() -> Int32 {
             let manifest = try loadWorkspaceAnalysisManifest(
                 at: URL(fileURLWithPath: path)
             )
-            snapshot = try loadWorkspaceSourceSnapshot(manifest: manifest)
+            snapshot = TuistFallbackModuleScopes.assign(
+                to: try loadWorkspaceSourceSnapshot(manifest: manifest)
+            )
             primaryTargetID = manifest.primaryTargetID
         case .root(let rootPath):
             primaryTargetID = nil
@@ -95,10 +97,10 @@ package func runDependencyGraphCLI() -> Int32 {
     }
 
     // Root-path discovery does not analyze a source link that leaves the
-    // root. Name each omission on stderr; stdout and the exit code are
-    // unchanged.
-    for link in snapshot.externalSourceLinks {
-        fputs("\(link.warningMessage)\n", stderr)
+    // root or whose destination is missing. Name each omission on stderr;
+    // stdout and the exit code are unchanged.
+    for warning in snapshot.skippedSourceLinkWarnings {
+        fputs("\(warning)\n", stderr)
     }
 
     let declarationMatrix = ContainerSemanticBuildValidator.validateDeclarationMatrix(

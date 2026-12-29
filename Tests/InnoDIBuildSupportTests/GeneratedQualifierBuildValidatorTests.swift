@@ -1792,6 +1792,44 @@ struct GeneratedQualifierBuildValidatorTests {
         )
     }
 
+    @Test("Two container macros on one declaration fail the declaration matrix")
+    func stackedContainerMacrosFailDeclarationMatrix() {
+        let stacked = makeSnapshot([
+            .init(
+                path: "Sources/App/Stacked.swift",
+                source: """
+                import InnoDI
+
+                @DIContainer
+                @DIContainerRole(role: ContainerRole.root)
+                struct AppContainer {}
+                """
+            ),
+        ])
+        let single = makeSnapshot([
+            .init(
+                path: "Sources/App/Single.swift",
+                source: """
+                import InnoDI
+
+                @DIContainerRole(role: ContainerRole.root)
+                struct AppContainer {}
+                """
+            ),
+        ])
+
+        let report = ContainerSemanticBuildValidator
+            .validateDeclarationMatrix(snapshot: stacked)
+        #expect(report.hasFailures)
+        #expect(report.issues.map(\.code) == ["container.multiple-container-macros"])
+        #expect(report.issues.first?.location.line == 4)
+        #expect(report.issues.first?.location.column == 1)
+        #expect(
+            !ContainerSemanticBuildValidator
+                .validateDeclarationMatrix(snapshot: single).hasFailures
+        )
+    }
+
     @Test("File-scoped declarations do not leak across source files")
     func fileScopedShadowsRespectVisibility() {
         let snapshot = makeSnapshot([

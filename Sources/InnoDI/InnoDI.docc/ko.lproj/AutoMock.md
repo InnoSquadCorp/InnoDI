@@ -65,9 +65,11 @@ let completed = mock.innoDIReset(.calls)
   `var nameResult: Result<T, Error> = .failure(...)`로 바꿔, 테스트가 한 번의
   대입으로 `.success(value)`와 `.failure(error)` 중에서 고르게 합니다. 기본
   실패는 stub되지 않은 selector 이름을 출력하는 중첩 `_InnoDIMockNotStubbed`
-  오류입니다. 생성 코드는 타입이 없는 오류를 InnoDI가 예약한 `Error` 별칭인
-  `_InnoDIMockError`로 표기하므로, protocol 옆에 있는 `Error`나 `Swift`라는
-  타입이 이를 가로채지 못합니다. slot의 타입은 여전히 `Result<T, any Error>`입니다.
+  오류입니다. 생성 코드는 타입이 없는 오류를 `_InnoDIMockError`로, slot의
+  결과 타입을 `_InnoDIMockResult`로 표기합니다. 둘은 InnoDI가 예약한 `Error`와
+  `Result`의 별칭이므로, protocol 옆에 있는 `Error`, `Result`, `Swift`라는
+  타입이나 import한 모듈이 선언한 `Result`가 이를 가로채지 못합니다. slot의
+  타입은 여전히 `Result<T, any Error>`입니다.
 * **`func name(args) throws`(Void 반환)** — 값이 설정되면 생성된 본문이 다시
   던지는 `var nameThrownError: Error?` hook 하나를 추가합니다. 성공 동작을
   설정했다고 표시하려면 `nil`을 명시적으로 대입하세요.
@@ -75,6 +77,23 @@ let completed = mock.innoDIReset(.calls)
 * **`func name(args) throws(Failure) -> T`** — typed error를
   `Result<T, Failure>?`에 보존합니다. 매크로가 임의의 `Failure`를 만들어 낼 수
   없으므로, 동작을 실행하기 전에 `missingStubSelectors`를 검증하세요.
+  매크로는 이 절을 구문으로 읽으므로, 공백을 둔 `throws (Failure)`, 여러 줄로
+  나눈 절, 안에 주석이 있는 절은 모두 같은 requirement이며 witness는
+  `throws(Failure)`로 표기합니다. `throws(any Error)`는 typed slot
+  `Result<T, any Error>?`를 유지합니다. `Never`나 `Swift.Never`로 쓴 실패
+  타입은 던질 수 없으므로 witness는 저장된 결과를 `try` 없이 반환합니다.
+  `Never`의 typealias는 다른 타입과 구별되지 않으므로, 이때 Swift는 확장 코드
+  안의 `try`에 경고를 냅니다.
+* **requirement attribute** — witness는 함수 requirement의
+  `@discardableResult`, `@preconcurrency`, `@_disfavoredOverload`를 그대로
+  붙입니다. 그래서 mock을 호출해도 사용하지 않은 결과에 경고가 나지 않고,
+  `Sendable`이 아닌 값의 capture는 protocol을 통한 호출과 같은 심각도로
+  보고되며, protocol의 overload가 모호하지 않은 곳에서는 mock 호출도 모호하지
+  않습니다. `Void` requirement의 `@discardableResult`는 Swift가 이미 그
+  requirement에 경고를 내므로 붙이지 않습니다. deprecation, 이름 변경,
+  `noasync`도 붙이지 않습니다. 테스트는 이 진단 없이 mock을 직접 호출할 수
+  있고, protocol을 통한 호출에는 그대로 진단이 남습니다. actor 격리와 platform
+  availability는 아래 규칙을 따릅니다.
 * **overload된 함수** — helper 이름에 selector label과 파라미터 타입 stem이
   들어가므로 `fetch(id:)`와 `fetch(page:)`가 충돌하지 않습니다.
 * **제네릭 함수** — 생성된 메서드는 generic 절을 보존하고, 지워진
@@ -204,7 +223,8 @@ mock을 합성하지 않습니다.
   actor는 인식하지 못합니다. 이때 mock은 그 attribute 없이 생성되고 Swift가
   conformance에서 mock의 격리를 추론하므로, 테스트 코드는 그 actor에서 mock에
   접근해야 합니다.
-* `init` requirement, `typealias` 멤버, `#if` 블록 안의 멤버.
+* `init` requirement, `typealias` 멤버, `#if` 블록 안의 멤버. 진단은 `#if`
+  블록을 첫 requirement와 조건으로 표시합니다. 예: `debugOnly (inside #if DEBUG)`.
 * `mutating`이 아닌 함수 requirement modifier. `nonisolated`, `borrowing`,
   `consuming`도 포함합니다.
 * `subscript` requirement(아직 안정적인 lowering이 없습니다).
@@ -229,6 +249,14 @@ mock을 합성하지 않습니다.
   protocol 상속, 그리고 그 밖의 protocol `where` requirement. attached peer
   매크로는 파일이나 모듈을 넘어 상속된 requirement를 볼 수 없으므로, InnoDI는
   conformance가 불완전할 수 있는 mock을 생성하지 않고 fail closed합니다.
+
+생성 코드가 쓰는 나머지 표준 타입 `String`, `Int`, `UInt64`, `Void`,
+`Sendable`, `Equatable`, `CustomStringConvertible`은 모듈 접두사 없이
+표기합니다. `Swift`라는 타입이 있으면 `Swift.`가 깨지기 때문입니다. protocol을
+선언한 위치에서 보이는 같은 이름의 타입(예: 중첩된 `struct String`)은 그 표기를
+가로채고, mock은 확장 코드 안에서 컴파일에 실패합니다. 그 타입의 이름을
+바꾸거나 protocol을 그 범위 밖에 선언하세요. `Error`와 `Result`는 위에서 설명한
+예약 별칭을 거치므로 영향을 받지 않습니다.
 
 protocol에 멤버가 하나도 없으면 매크로는 정보성 `mock.experimental-skeleton`
 note를 내어, 도입하는 쪽이 매크로 plugin이 attribute를 봤는지 확인할 수 있게
