@@ -124,7 +124,7 @@ endpoints are tested.
 
 The SwiftSyntax build decides most of a consumer's first build. These are cold
 builds of a synthetic consumer with 100 bindings (release configuration, empty
-SwiftPM caches) from the scheduled
+SwiftPM caches) from the
 [Cold Build Benchmark](.github/workflows/cold-build-benchmark.yml) run on
 2026-11-09. Hosted-runner timings vary between runs.
 

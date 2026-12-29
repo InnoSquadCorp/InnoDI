@@ -178,7 +178,7 @@ Source PRs use a separate 30-minute fast lane selected by CI Plan. It keeps all 
 macro-expansion, graph, runtime, migration, documentation, public-API, and DAG
 contracts, but defers contracts that spawn clean external SwiftPM builds to
 `main`. PRs build one representative example; the two extended examples run
-on `main`, their weekly schedule, and manual dispatch. The exhaustive lane also
+on `main` and on manual dispatch, not on a schedule. The exhaustive lane also
 retains coverage, Swift 6.2 compatibility, Apple-platform builds, path-identity
 checks, and performance tracking, and runs the external consumer contracts in
 a job beside the coverage gate. This split changes feedback latency, not
