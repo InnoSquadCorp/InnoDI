@@ -14,9 +14,14 @@ pushes, manual validation, and merge queue `checks_requested`. Drafts receive
 the same path-selected validation as ready PRs. `ready_for_review` remains a
 coordinator eligibility wake-up but no longer repeats expensive CI for an
 unchanged revision. Other label changes and title/body edits create a native
-metadata-only run with every job skipped. Its unique concurrency group cannot
-cancel real validation, and its aggregate is named **CI Metadata Only**, so it
-cannot publish a new **CI Required** verdict. There are no workflow-level path
+metadata-only run. Its unique concurrency group cannot cancel real validation.
+It skips every job except the aggregate, which keeps the name **CI Required**
+and runs on a hosted runner, so the run publishes a new **CI Required** check
+for the head. That check runs no validation: `Tools/verify-ci-metadata.py`
+passes it only when the newest real validation of the head succeeded, checked
+the same merge commit and finished its **CI Required** job within the last 24
+hours. Until those hold the check stays in progress or fails, as
+[Recovery](#recovery) describes. There are no workflow-level path
 filters that could leave a required check pending. Adding or removing
 `release-validation` still replaces the previous plan for that PR. Its spelling
 is matched without case sensitivity in both the native workflow and the Python
@@ -154,7 +159,9 @@ pass. Compatibility matrices use `fail-fast: false`, never `continue-on-error`.
 A failed matrix child makes the required parent fail. PR validation uses no
 release secrets, persisted checkout credentials, or write permissions. The
 separate metadata-only Dependabot coordinator uses `pull_request_target` and
-trusted main code; it never executes PR source. Public fork consumers resolve the exact fork
+trusted main code; it never executes PR source. GitHub starts those runs only
+while the repository's [Actions event policy](#actions-event-policy-for-the-merge-gate)
+allows the event. Public fork consumers resolve the exact fork
 head through its public URL with normalized package identity; main retains the
 exact-tip check, queue validation uses its temporary `head_ref`, and manual
 branch validation uses the selected branch ref, including direct dispatch of
@@ -225,6 +232,230 @@ environment/ruleset contracts. A deletion/non-fast-forward ruleset alone does no
 prove the absence of classic or other branch protections; a 403 is not proof of
 absence. No protection, credentials, release settings, labels, or auto-merge are
 changed by local validation.
+
+## Actions event policy for the merge gate
+
+Main requires two status checks, **CI Required** and **Dependabot Merge Ready**.
+Only `.github/workflows/dependabot-ready.yml` reports the second, and its only
+trigger is `pull_request_target`. GitHub's default policy
+[blocks that event in public repositories](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
+unless a configured Actions event policy applies. The merge gate therefore
+depends on a repository setting that no file in this repository creates.
+
+That setting is a repository-level Actions policy with id `41814`, created on
+2026-12-26 (dates in this section are UTC). A recreated policy gets a new id;
+record it here. Its content, in the request-body form of the
+[Actions policies REST API](https://docs.github.com/en/rest/actions/policies):
+
+<!-- innodi:actions-event-policy -->
+```json
+{
+  "name": "Allow pull_request_target for base-only gate workflows",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/dependabot-ready.yml",
+        ".github/workflows/dependabot-auto-merge.yml",
+        ".github/workflows/merged-pr-cleanup.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": [
+          "pull_request_target",
+          "workflow_run",
+          "push",
+          "schedule",
+          "workflow_dispatch"
+        ]
+      }
+    }
+  ]
+}
+```
+
+The three targeted files are the only workflows that declare
+`pull_request_target`: the Ready reporter, the Dependabot coordinator and
+merged-PR cleanup. GitHub's reference describes `restrict_action_events` as
+choosing the events that may trigger workflows. The policy is therefore treated
+as an allow-list for those three files and lists every trigger they declare,
+not only `pull_request_target`.
+
+### What a missing policy looks like
+
+The repository had no such policy until 2026-12-26. The last reporter run that
+started was on 2026-11-29 and the first blocked one on 2026-12-19. The three
+workflow files had not changed since 2026-10-08, so nothing in the repository
+explained the failure.
+
+- Every `pull_request_target` run of the reporter and the coordinator ended in
+  `startup_failure` at once, with zero jobs. `gh run view` reports only a
+  generic workflow-file problem. The cause is on the run's web page, as the
+  annotation "GitHub restricts `pull_request_target` on public repositories by
+  default."
+- **Dependabot Merge Ready** was never reported for the head, so every pull
+  request, from a person or from Dependabot, stayed `BLOCKED`.
+- The coordinator's other triggers still started. From the first blocked
+  reporter run on, every scheduled run and every `workflow_run` wake-up failed.
+  The `ready-plan` job reports `Native Ready rejected: native reporter must
+  have exactly one fixed-name job`, because the newest reporter run has no job.
+- Merged-PR cleanup uses the same event and is expected to be blocked the same
+  way. No pull request was merged or closed during the outage, so that was not
+  observed.
+
+A policy that exists but is not `active`, no longer includes one of the three
+paths, or omits an event one of them triggers on is expected to block the
+affected runs in the same way. Only the missing policy has been observed.
+
+### Checking the live policy
+
+No workflow can check this setting. The endpoint answers a job token with
+HTTP 403 and `x-accepted-github-permissions: administration=write`, and a job
+token cannot hold the Administration permission. This was tested on 2026-12-26
+with five `permissions:` sets, from none to `read-all`. A maintainer with
+administrative access to the repository checks it by hand:
+
+```bash
+gh api -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies --jq '.policies[] | {id, name, enforcement}'
+```
+
+```bash
+gh api -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies/41814 --jq '{name, enforcement, conditions, rules}'
+```
+
+The first command lists one `active` policy. The second prints the four fields
+recorded above; the key order differs, the values must not.
+
+`Tools/tests/test_pull_request_target_policy.py` checks the repository side
+only. It passes when the workflows and the record above agree, which says
+nothing about the live setting.
+
+### Recovery
+
+1. Confirm the cause. `gh run list --workflow dependabot-ready.yml --limit 5`
+   shows `startup_failure`, the run has no jobs, and the first command above
+   lists no policy, or the second differs from the record.
+2. Restore the policy. This changes a repository setting and needs the owner's
+   approval. Save the recorded JSON as `policy.json` and create the policy with
+   `gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' repos/InnoSquadCorp/InnoDI/actions/policies --input policy.json`,
+   or correct an existing one with `PUT` on `actions/policies/<id>`. Record a
+   new id here.
+3. Give every open pull request a new pull request event. A blocked run cannot
+   be re-run, and restoring the policy starts nothing by itself. Every event
+   below starts the reporter. Choose one by what else it starts.
+
+   - **A title or description edit, or a label change other than
+     `release-validation`.** `CI` answers with a metadata-only run, which
+     publishes a new **CI Required** check for the head. That check runs
+     `Tools/verify-ci-metadata.py`, which passes only when the newest real
+     validation of the head meets all of these:
+
+     - it succeeded;
+     - it checked the merge commit the edit event checks out: the same head,
+       the same base and the same `release-validation` state;
+     - its **CI Required** job finished within the last 24 hours.
+
+     Until they hold, the new check does not pass. `Tools/metadata_wait.py`
+     repeats the verifier every 30 seconds for up to 21,000 seconds (5 hours
+     50 minutes) while the repository variable `INNO_JOB_CANCELLATION` is unset
+     or `enabled`. A validation that is still running can finish and satisfy
+     it. One that is too old, failed or checked another merge commit cannot, so
+     the check stays in progress for the whole wait and then fails. With any
+     other value of the variable the verifier runs once and the check fails at
+     once. Use an edit only on a pull request that meets all three conditions.
+     `gh run list --workflow macro-tests.yml --commit <full head SHA> --json displayTitle,conclusion,updatedAt`
+     lists the head's runs; the newest `CI validation` entry is the one that
+     counts. PR #73 recovered by an edit on 2026-12-26, about five hours after
+     its validation finished. On 2026-12-24 four metadata-only runs on PR #74
+     each waited the full 5 hours 50 minutes and then failed, because the pull
+     request had changed or its validation had not succeeded. A rejection for
+     age alone goes through the same loop and has not been observed.
+   - **A new commit, or closing and reopening.** `CI` runs a real validation.
+     Use this when the last validation is older than 24 hours, failed, or
+     checked a different base.
+   - **Converting to draft and marking ready for review again.** Each is a
+     reporter trigger and neither is a `CI` trigger, so no **CI Required**
+     check is replaced. The reporter does not read the draft state of a pull
+     request from a person. For a Dependabot pull request the proof rejects a
+     draft. `ready_for_review` started a passing reporter run and no `CI` run
+     on PR #59 and PR #65 in October 2026. Neither event has been used since
+     the policy was restored, and `converted_to_draft` has not been observed
+     here.
+
+   A Dependabot pull request whose head has a blocked reporter run needs a new
+   head commit, such as one from a Dependabot rebase or recreate. Its proof
+   reads every reporter run of the head and accepts a run without jobs only
+   when it was cancelled (`verified_check_ids` in
+   `Tools/dependabot-ready-policy.py`). Another event on the same head starts
+   the reporter, which then reports a failing verdict. This reading comes from
+   the source: no Dependabot pull request has been recovered since the policy
+   was restored.
+4. Verify each pull request with `gh pr checks <number>`.
+
+   - The policy is restored for a pull request when **Dependabot Merge Ready**
+     comes from a `Dependabot Ready` run that started and has that single job.
+     For a pull request from a person the check then passes. For a Dependabot
+     pull request it also reports eligibility: standby, or CI proof that is
+     missing or unfinished, still fails it. The log of the run's `Evaluate
+     Ready snapshot …` step ends with the reason. That is a separate
+     diagnosis, not a policy failure.
+   - **CI Required** is still passing. After an edit it comes from a
+     `CI metadata-only` run. While that check is in progress, look at the
+     head's newest `CI validation` run with the command in step 3. If it is
+     still running, wait: the check passes once that validation succeeds. If
+     it has finished and does not meet the conditions in step 3, the check
+     will not pass. In that case, or once the check has failed, the pull
+     request needs a real validation: a new commit, or closing and reopening.
+   - The scheduled coordinator run passes `ready-plan` again once every open
+     pull request has a reporter run that started.
+
+### Changing a targeted workflow
+
+The policy is acceptable only because none of the three workflows can run pull
+request source. Every `actions/checkout` step pins `ref` to
+`${{ github.workflow_sha }}` or `refs/heads/main` and sets
+`persist-credentials: false`. They use no other action and no reusable
+workflow, and the pull request head reaches nothing but display labels.
+
+The test above is a regression guard for these reviewed files, not proof that a
+workflow cannot reach pull request source. It reads workflow text and fails on
+the forms it knows: a checkout `ref` other than the two above, a missing
+`persist-credentials: false`, any other checkout input such as `repository:`,
+any other action, `allow-unsafe-pr-checkout`, `gh pr checkout`, a `git fetch`,
+a pull request ref, the head branch name, and the pull request head, the whole
+pull request, the whole event payload or the whole `github` context in an
+expression outside a display label, in dot or index notation. A display label
+is `run-name` or a step's `name`, not a line of a script that looks like one. A
+`uses` key in a quoted, escaped or explicit form and an expression that is not
+closed on its line are errors. It does not follow what a script does with the
+payload in `$GITHUB_EVENT_PATH`, and a spelling it does not recognize passes.
+Review every change to these three files by hand as well.
+
+Each change below also changes `Tools/tests/test_pull_request_target_policy.py`
+in the same pull request. The test holds the three paths and the five events as
+fixed expectations, and some of its negative controls name them.
+
+- Adding a trigger to one of the three workflows: add the event to the live
+  policy first, then change the workflow and the record above in one pull
+  request. An event the policy omits is blocked at startup.
+- Adding `pull_request_target` to a fourth workflow: it must meet the same
+  base-only contract, and its path must be added to the live policy and the
+  record. Never widen the policy to `~ALL` or to a workflow that checks out or
+  executes pull request code.
+- Removing a trigger: merge the workflow change and the record first, then
+  narrow the live policy. The one `allowed_events` list covers all three
+  workflows, so remove an event from it only when none of them declares that
+  event any more. A workflow that stops declaring `pull_request_target` leaves
+  `include`.
+
+The test fails until the workflows, the record and its own expectations agree.
+It cannot tell whether the live policy was changed, so verify that change with
+the commands above.
 
 ## Dependabot contract
 
